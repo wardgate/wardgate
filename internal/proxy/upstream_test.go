@@ -44,11 +44,11 @@ func TestMatchUpstream_DoubleStarSubdomain(t *testing.T) {
 	}{
 		{"https://storage.googleapis.com", true},
 		{"https://compute.googleapis.com", true},
-		{"https://googleapis.com", false},                     // ** requires at least one segment
-		{"https://intended.com.googleapis.com", true},         // ** matches multiple segments
-		{"https://deep.nested.sub.googleapis.com", true},      // ** matches many segments
-		{"http://storage.googleapis.com", false},              // scheme mismatch
-		{"https://storage.googleapis.com/some/path", true},    // path allowed
+		{"https://googleapis.com", false},                  // ** requires at least one segment
+		{"https://intended.com.googleapis.com", true},      // ** matches multiple segments
+		{"https://deep.nested.sub.googleapis.com", true},   // ** matches many segments
+		{"http://storage.googleapis.com", false},           // scheme mismatch
+		{"https://storage.googleapis.com/some/path", true}, // path allowed
 	}
 
 	for _, tt := range tests {
