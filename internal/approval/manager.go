@@ -212,13 +212,19 @@ func (m *Manager) RequestApprovalWithContent(ctx context.Context, ar ApprovalReq
 		m.mu.Unlock()
 		return false, fmt.Errorf("approval timeout")
 	case <-ctx.Done():
-		// The caller is gone (the agent disconnected), so a decision could
-		// not be delivered. Do not leave the request pending.
+		// The caller is gone (the agent disconnected). If a decision was
+		// recorded at the same moment, it stands: the history and the log
+		// already say so. Otherwise do not leave the request pending.
 		m.mu.Lock()
-		if req.Status == Pending {
+		defer m.mu.Unlock()
+		switch req.Status {
+		case Approved:
+			return true, nil
+		case Denied:
+			return false, nil
+		case Pending:
 			req.Status = Expired
 		}
-		m.mu.Unlock()
 		return false, ctx.Err()
 	}
 }

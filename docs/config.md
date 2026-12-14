@@ -296,15 +296,19 @@ Wardgate limits attempts with wrong keys on every surface that authenticates a c
 - The surfaces are counted separately. Wrong agent keys from an address do not block the web UI or the approvals API for that address.
 - Agents that share one source address (several agents on one host) share one counter on the agent surface. One agent that keeps sending wrong keys can therefore block the others on that host for the length of the block.
 
-By default the source is the remote address of the connection. Behind a reverse proxy that is the proxy for every client, so a single client could block everyone. List the proxy in `trusted_proxies`:
+By default the source is the remote address of the connection. Behind a reverse proxy that is the proxy for every client. All clients then share one counter per surface: a single client that keeps sending wrong keys (or requests without a key) gets everyone blocked on that surface, including callers with a correct key and a logged-in Web UI. So behind a reverse proxy, always list the proxy in `trusted_proxies`:
 
 ```yaml
 server:
   trusted_proxies:
-    - 172.16.0.0/12    # for example the Docker network Caddy runs in
+    - 172.18.0.3       # the address the reverse proxy connects from
 ```
 
-Only when the connection comes from one of these addresses does Wardgate read `X-Forwarded-For`, and it takes the rightmost address that is not itself a trusted proxy. From any other address the header is ignored. Without `trusted_proxies` no header changes how a source is identified. The proxy must set or overwrite `X-Forwarded-For` itself (Caddy and nginx with `proxy_add_x_forwarded_for` do).
+Only when the connection comes from one of these addresses does Wardgate read `X-Forwarded-For`, and it takes the rightmost address that is not itself a trusted proxy (an entry may carry a port). From any other address the header is ignored. Without `trusted_proxies` no header changes how a source is identified. The proxy must set or overwrite `X-Forwarded-For` itself (Caddy and nginx with `proxy_add_x_forwarded_for` do).
+
+List only the proxies themselves. Whoever can connect to Wardgate from a trusted address can send its own `X-Forwarded-For` and so choose the source it is counted as: it can escape the limit, or get someone else's address blocked. A wide range such as a whole Docker network (`172.16.0.0/12`) is only safe when nothing but the proxy in that range can reach Wardgate. If agents or conclaves run in the same network, give the proxy a fixed address and list that one address.
+
+Wardgate logs a warning at startup when `base_url` is `https://` (so there is a proxy) and `trusted_proxies` is empty.
 
 #### Dynamic Grants
 
@@ -322,7 +326,7 @@ The admin key authenticates both the Web UI and the CLI commands. The CLI and ot
 - **Login.** The login form sends the key once to `POST /ui/api/session`. Wardgate answers with a session cookie and the browser forgets the key. Only the admin key can log in. The read and decide keys get `403` there and keep using the API with a bearer header. A wrong key gets `401` and counts for the [limit on wrong keys](#limit-on-wrong-keys).
 - **Session cookie.** The cookie `wardgate_session` holds a random session id. It is `HttpOnly` (scripts in the page cannot read it), `SameSite=Strict`, limited to the path `/ui/` and marked `Secure` (see below). A session ends 12 hours after login, or after 1 hour without use, or at logout (`DELETE /ui/api/session`). Sessions live in memory, so a restart of Wardgate logs everyone out. At most 100 sessions are kept.
 - **Nothing in browser storage.** The key is not written to `localStorage` or `sessionStorage`. A key that an earlier version stored there is removed when the page loads.
-- **Requests that change something** (approve, deny, grants) and are authenticated by the cookie must come from the UI itself: their `Origin` header must be the address of Wardgate (the `Host` of the request or `server.base_url`), or, when the browser sends no `Origin`, they must carry the header `X-Wardgate-UI: 1`. A request with a bearer key needs neither, and a bearer key takes precedence over a cookie.
+- **Requests that change something** (approve, deny, grants) and are authenticated by the cookie must come from the UI itself: their `Origin` header must be the address of Wardgate (the `Host` of the request or `server.base_url`, and `https` when `base_url` is), or, when the browser sends no `Origin`, they must carry the header `X-Wardgate-UI: 1`. A request with a bearer key needs neither, and a bearer key takes precedence over a cookie.
 - **Security headers.** Every response under `/ui/` carries a strict `Content-Security-Policy` (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` and `Cross-Origin-Opener-Policy: same-origin`. The dashboard has no inline script or style; its script and stylesheet are served from `/ui/app.js` and `/ui/app.css`.
 
 **HTTPS.** Serve the Web UI over HTTPS, and set `server.base_url` to the public `https://` address. Wardgate itself listens on plain HTTP, so behind a TLS-terminating reverse proxy `base_url` is how it knows that the UI is reached over HTTPS. It does not trust `X-Forwarded-Proto`.

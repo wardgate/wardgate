@@ -9,11 +9,15 @@
 {$DOMAIN:localhost} {
 	# Reverse proxy to Wardgate.
 	# Caddy sets X-Forwarded-For. For Wardgate to count wrong keys per client
-	# instead of per proxy, list the address range Caddy connects from in
-	# config.yaml (the Docker network, for example):
+	# instead of per proxy, list the address Caddy connects from in
+	# config.yaml:
 	#
 	#   server:
-	#     trusted_proxies: ["172.16.0.0/12"]
+	#     trusted_proxies: ["172.18.0.3"]
+	#
+	# List only the proxy. Anything else that can reach Wardgate from a trusted
+	# address can choose the address it is counted as. See docs/config.md,
+	# "Limit on Wrong Keys".
 	reverse_proxy wardgate:8080
 
 	# Enable compression

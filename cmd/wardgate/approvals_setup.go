@@ -42,7 +42,8 @@ func newApprovalManager(cfg *config.Config, getenv func(string) string) (*approv
 
 	canDecide := false
 	for _, env := range []string{cfg.Server.AdminKeyEnv, cfg.Server.ApprovalsDecideKeyEnv} {
-		if env != "" && getenv(env) != "" {
+		// A key of only whitespace cannot be sent in an HTTP header.
+		if env != "" && strings.TrimSpace(getenv(env)) != "" {
 			canDecide = true
 		}
 	}
@@ -64,18 +65,16 @@ func isAsk(action string) bool {
 	return strings.EqualFold(strings.TrimSpace(action), "ask")
 }
 
-func filterAsks(f *config.FilterConfig) bool {
-	if f == nil || !isAsk(f.Action) {
-		return false
-	}
-	return f.Enabled == nil || *f.Enabled
+func filterEnabled(f *config.FilterConfig) bool {
+	return f != nil && (f.Enabled == nil || *f.Enabled)
 }
 
 // canAsk lists the endpoints and conclaves that can ask for approval, as
 // `endpoint "name"` or `conclave "name"`, sorted. One can ask when it has a
 // rule with action ask, a conclave command with action ask or with a command
-// rule that asks, an SMTP endpoint with ask_new_recipients, or a filter with
-// action ask.
+// rule that asks, or when it is an SMTP endpoint with ask_new_recipients or
+// with a sensitive-data filter: on SMTP any filter match asks for approval,
+// whatever the filter action. Filters on other endpoint kinds never ask.
 func canAsk(cfg *config.Config) []string {
 	var out []string
 	for name, ep := range cfg.Endpoints {
@@ -83,27 +82,27 @@ func canAsk(cfg *config.Config) []string {
 		for _, rule := range ep.Rules {
 			asks = asks || isAsk(rule.Action)
 		}
-		if ep.SMTP != nil && ep.SMTP.AskNewRecipients {
-			asks = true
-		}
-		f := ep.Filter
-		if f == nil {
-			f = cfg.FilterDefaults
-		}
-		if filterAsks(f) {
-			asks = true
+		if strings.EqualFold(ep.Adapter, "smtp") {
+			if ep.SMTP != nil && ep.SMTP.AskNewRecipients {
+				asks = true
+			}
+			f := ep.Filter
+			if f == nil {
+				f = cfg.FilterDefaults
+			}
+			asks = asks || filterEnabled(f)
 		}
 		if asks {
 			out = append(out, fmt.Sprintf("endpoint %q", name))
 		}
 	}
 	for name, cc := range cfg.Conclaves {
-		asks := filterAsks(cc.Filter)
+		asks := false
 		for _, rule := range cc.Rules {
 			asks = asks || isAsk(rule.Action)
 		}
 		for _, cmd := range cc.Commands {
-			asks = asks || isAsk(cmd.Action) || filterAsks(cmd.Filter)
+			asks = asks || isAsk(cmd.Action)
 			for _, rule := range cmd.Rules {
 				asks = asks || isAsk(rule.Action)
 			}
@@ -114,6 +113,15 @@ func canAsk(cfg *config.Config) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// proxyWithoutTrustedProxies reports a setup that looks like it is behind a
+// reverse proxy (server.base_url is https, and Wardgate itself only serves
+// plain HTTP) while server.trusted_proxies is empty. Every client then
+// shares the proxy's address for the limit on wrong keys, so one client that
+// keeps sending wrong keys gets everyone blocked on that surface.
+func proxyWithoutTrustedProxies(cfg *config.Config) bool {
+	return strings.HasPrefix(strings.ToLower(cfg.Server.BaseURL), "https://") && len(cfg.Server.TrustedProxies) == 0
 }
 
 // uiWithoutHTTPS reports whether the admin UI may be reached over plain HTTP

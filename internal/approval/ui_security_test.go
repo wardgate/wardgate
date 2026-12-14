@@ -463,3 +463,23 @@ func TestUI_LoginFailuresAreLimited(t *testing.T) {
 		}
 	}
 }
+
+// On an HTTPS deployment an http:// Origin with the right host is another
+// origin (a network attacker can serve it) and must not pass.
+func TestUI_OriginSchemeMustMatchHTTPS(t *testing.T) {
+	ui, admin, m := newUITestHandler(t)
+	admin.SetBaseURL("https://wardgate.example.com")
+	c := sessionCookie(t, login(t, ui, testAdminKey))
+	id, result := startPending(t, m)
+	path := "/ui/api/approvals/" + id + "/deny"
+	for _, origin := range []string{"http://wardgate.example.com", "http://example.com"} {
+		q := uiReq{method: http.MethodPost, path: path, cookie: c, origin: origin, host: strings.TrimPrefix(origin, "http://")}
+		if rec := q.do(ui); rec.Code != http.StatusForbidden {
+			t.Errorf("origin %s on an https deployment: expected 403, got %d", origin, rec.Code)
+		}
+	}
+	if rec := (uiReq{method: http.MethodPost, path: path, cookie: c, origin: "https://wardgate.example.com", host: "wardgate.example.com"}).do(ui); rec.Code != http.StatusOK {
+		t.Errorf("https origin: expected 200, got %d", rec.Code)
+	}
+	<-result
+}

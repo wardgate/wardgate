@@ -14,6 +14,7 @@ func TestNewApprovalManager_WhoCanDecide(t *testing.T) {
 		"DECIDE_KEY": "decide-value",
 		"READ_KEY":   "read-value",
 		"EMPTY_KEY":  "",
+		"BLANK_KEY":  "  \t",
 	}
 	getenv := func(k string) string { return env[k] }
 	notify := config.NotifyConfig{Webhook: &config.WebhookNotifyConfig{URL: "http://localhost/hook"}}
@@ -30,6 +31,7 @@ func TestNewApprovalManager_WhoCanDecide(t *testing.T) {
 		{"decide key only", config.Config{Server: config.ServerConfig{ApprovalsDecideKeyEnv: "DECIDE_KEY"}}, true, 0},
 		{"read key only", config.Config{Server: config.ServerConfig{ApprovalsReadKeyEnv: "READ_KEY"}}, false, 0},
 		{"admin key set but empty", config.Config{Server: config.ServerConfig{AdminKeyEnv: "EMPTY_KEY"}}, false, 0},
+		{"admin key of whitespace only", config.Config{Server: config.ServerConfig{AdminKeyEnv: "BLANK_KEY"}}, false, 0},
 		{"decide key set but empty", config.Config{Server: config.ServerConfig{ApprovalsDecideKeyEnv: "EMPTY_KEY"}}, false, 0},
 		{"notify and admin key", config.Config{Notify: notify, Server: config.ServerConfig{AdminKeyEnv: "ADMIN_KEY"}}, true, 1},
 		{"slack and decide key", config.Config{
@@ -73,8 +75,11 @@ func TestCanAsk(t *testing.T) {
 			"ask-rule":  {Rules: []config.Rule{{Action: "allow"}, {Action: "ask"}}},
 			"smtp-new":  {Adapter: "smtp", SMTP: &config.SMTPConfig{AskNewRecipients: true}},
 			"smtp-none": {Adapter: "smtp", SMTP: &config.SMTPConfig{}},
-			"filter":    {Filter: &config.FilterConfig{Action: "ask"}},
-			"redact":    {Filter: &config.FilterConfig{Action: "redact"}},
+			// A filter only leads to an approval on SMTP endpoints, and there
+			// any match does, whatever the filter action.
+			"filter":      {Filter: &config.FilterConfig{Action: "ask"}},
+			"smtp-filter": {Adapter: "smtp", Filter: &config.FilterConfig{Action: "redact"}},
+			"smtp-off":    {Adapter: "SMTP", Filter: &config.FilterConfig{Action: "ask", Enabled: new(bool)}},
 		},
 		Conclaves: map[string]config.ConclaveConfig{
 			"cc-plain": {Rules: []config.Rule{{Action: "allow"}}},
@@ -87,20 +92,20 @@ func TestCanAsk(t *testing.T) {
 		},
 	}
 	want := []string{
-		`conclave "cc-cmd"`, `conclave "cc-cmdrule"`, `conclave "cc-filter"`, `conclave "cc-rule"`,
-		`endpoint "ask-rule"`, `endpoint "filter"`, `endpoint "smtp-new"`,
+		`conclave "cc-cmd"`, `conclave "cc-cmdrule"`, `conclave "cc-rule"`,
+		`endpoint "ask-rule"`, `endpoint "smtp-filter"`, `endpoint "smtp-new"`,
 	}
 	if got := canAsk(cfg); !reflect.DeepEqual(got, want) {
 		t.Errorf("canAsk = %v\nwant     %v", got, want)
 	}
 
-	// A global filter default with action ask applies to endpoints without
-	// their own filter.
+	// A global filter default applies to SMTP endpoints without their own
+	// filter.
 	cfg = &config.Config{
-		FilterDefaults: &config.FilterConfig{Action: "ask"},
+		FilterDefaults: &config.FilterConfig{Action: "block"},
 		Endpoints: map[string]config.Endpoint{
-			"inherits": {},
-			"own":      {Filter: &config.FilterConfig{Action: "block"}},
+			"inherits": {Adapter: "smtp"},
+			"http":     {},
 		},
 	}
 	if got := canAsk(cfg); !reflect.DeepEqual(got, []string{`endpoint "inherits"`}) {
@@ -128,6 +133,24 @@ func TestUIWithoutHTTPS(t *testing.T) {
 		cfg := &config.Config{Server: config.ServerConfig{BaseURL: tt.baseURL, Listen: tt.listen}}
 		if got := uiWithoutHTTPS(cfg); got != tt.want {
 			t.Errorf("base_url %q, listen %q: got %v, want %v", tt.baseURL, tt.listen, got, tt.want)
+		}
+	}
+}
+
+func TestProxyWithoutTrustedProxies(t *testing.T) {
+	for _, tt := range []struct {
+		baseURL string
+		proxies []string
+		want    bool
+	}{
+		{"https://wardgate.example.com", nil, true},
+		{"https://wardgate.example.com", []string{"10.0.0.2"}, false},
+		{"http://localhost:8080", nil, false},
+		{"", nil, false},
+	} {
+		cfg := &config.Config{Server: config.ServerConfig{BaseURL: tt.baseURL, TrustedProxies: tt.proxies}}
+		if got := proxyWithoutTrustedProxies(cfg); got != tt.want {
+			t.Errorf("base_url %q, trusted_proxies %v: got %v, want %v", tt.baseURL, tt.proxies, got, tt.want)
 		}
 	}
 }

@@ -1,10 +1,13 @@
 server:
   listen: ":8080"
-  base_url: "http://localhost:8080"  # Base URL for links in notifications
+  base_url: "http://localhost:8080"  # Public address of Wardgate. Use the https:// address in production:
+                                     # the Web UI session cookie is only marked Secure with https or on localhost.
   admin_key_env: WARDGATE_ADMIN_KEY  # Env var for admin key (enables Web UI at /ui/)
   # approvals_read_key_env: WARDGATE_APPROVALS_READ_KEY      # Optional: key that may only list and view pending approvals
   # approvals_decide_key_env: WARDGATE_APPROVALS_DECIDE_KEY  # Optional: key that may also approve or deny single requests (no grants)
   # grants_file: grants.json        # Path to dynamic grants file (default: grants.json)
+  # trusted_proxies: ["172.18.0.3"]     # Address of the reverse proxy in front of Wardgate (only the proxy itself);
+                                       # its X-Forwarded-For is then used to count wrong keys per client
   logging:
     max_entries: 1000      # Max log entries to keep in memory for dashboard (default: 1000)
     store_bodies: false    # Store request bodies in logs (default: false, for privacy)

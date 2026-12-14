@@ -223,6 +223,8 @@ func TestGuard_Source(t *testing.T) {
 		{"only proxies in header", []string{"10.0.0.0/8"}, "10.0.0.2:4711", []string{"10.0.0.9"}, "10.0.0.2"},
 		{"garbage in header", []string{"10.0.0.0/8"}, "10.0.0.2:4711", []string{"1.2.3.4, not-an-ip"}, "10.0.0.2"},
 		{"trusted proxy without header", []string{"10.0.0.0/8"}, "10.0.0.2:4711", nil, "10.0.0.2"},
+		{"forwarded address with a port", []string{"10.0.0.0/8"}, "10.0.0.2:4711", []string{"198.51.100.1:5678"}, "198.51.100.1"},
+		{"forwarded ipv6 with a port", []string{"10.0.0.0/8"}, "10.0.0.2:4711", []string{"[2001:db8:9:9::1]:5678"}, "2001:db8:9:9::/64"},
 		{"bare ip as trusted proxy", []string{"127.0.0.1"}, "127.0.0.1:4711", []string{"198.51.100.1"}, "198.51.100.1"},
 		{"forwarded ipv6 grouped", []string{"::1/128"}, "[::1]:4711", []string{"2001:db8:9:9::1"}, "2001:db8:9:9::/64"},
 	}

@@ -80,3 +80,31 @@ func TestManager_CancelledRequestIsNotPending(t *testing.T) {
 		t.Error("a cancelled request must not be approvable")
 	}
 }
+
+// A decision that lands at the same moment the agent disconnects must not be
+// lost: what the history and the log say has to be what the caller got.
+func TestManager_DecisionWinsOverDisconnect(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		m := NewManager("http://localhost:8080", time.Minute)
+		ctx, cancel := context.WithCancel(context.Background())
+		type outcome struct {
+			approved bool
+			err      error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			ok, err := m.RequestApprovalWithContent(ctx, ApprovalRequest{Endpoint: "api", Method: "POST", Path: "/x", AgentID: "a"})
+			done <- outcome{ok, err}
+		}()
+		var id string
+		for id == "" {
+			id, _ = m.GetPending()
+		}
+		approveErr := m.ApproveByID(id)
+		cancel()
+		got := <-done
+		if approveErr == nil && (!got.approved || got.err != nil) {
+			t.Fatalf("round %d: approval was recorded but the caller got approved=%v err=%v", i, got.approved, got.err)
+		}
+	}
+}

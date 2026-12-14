@@ -181,7 +181,8 @@ func (h *AdminHandler) setSessionCookie(w http.ResponseWriter, r *http.Request, 
 
 // sameOrigin is the second layer behind SameSite=Strict for requests that are
 // authenticated by cookie and change something. With an Origin header, it
-// must be this server (the request's Host, or server.base_url). Without one,
+// must be this server (the request's Host, or server.base_url), and https
+// when the deployment is. Without one,
 // the request must carry the header the UI script always sends, which a
 // cross-site form cannot add.
 func (h *AdminHandler) sameOrigin(r *http.Request) bool {
@@ -191,6 +192,11 @@ func (h *AdminHandler) sameOrigin(r *http.Request) bool {
 	}
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	// On an HTTPS deployment an http:// page is another origin, even with
+	// the right host: someone on the network can serve it.
+	if (r.TLS != nil || h.baseURLIsHTTPS()) && u.Scheme != "https" {
 		return false
 	}
 	if strings.EqualFold(u.Host, r.Host) {

@@ -135,6 +135,10 @@ func (g *Guard) Len() int {
 // then it is the rightmost address in X-Forwarded-For that is not itself a
 // trusted proxy. Without trusted proxies no header is ever used. IPv6
 // addresses are grouped by /64.
+//
+// Whoever can connect from a trusted address decides what this returns, so
+// the trusted list must hold only the proxies themselves, not a range that
+// also contains agents or other clients.
 func (g *Guard) Source(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -153,7 +157,12 @@ func (g *Guard) Source(r *http.Request) string {
 		hops = append(hops, strings.Split(line, ",")...)
 	}
 	for i := len(hops) - 1; i >= 0; i-- {
-		ip := net.ParseIP(strings.TrimSpace(hops[i]))
+		hop := strings.TrimSpace(hops[i])
+		// Some proxies append the port: "198.51.100.1:5678", "[2001:db8::1]:5678".
+		if host, _, err := net.SplitHostPort(hop); err == nil {
+			hop = host
+		}
+		ip := net.ParseIP(hop)
 		if ip == nil {
 			// The chain cannot be trusted past an entry that is not an address.
 			break

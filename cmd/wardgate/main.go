@@ -322,6 +322,10 @@ func main() {
 		log.Fatalf("Failed to set up the authentication guard: %v", err)
 	}
 
+	if proxyWithoutTrustedProxies(cfg) {
+		log.Printf("Warning: server.base_url is https but server.trusted_proxies is empty; behind a reverse proxy all clients share one address for the limit on wrong keys, so one client can get all of them blocked. Set trusted_proxies to the address of the proxy")
+	}
+
 	// Wrap API endpoints with agent authentication
 	authedAPI := auth.NewAgentAuthMiddleware(cfg.Agents, cfg.Server.JWT, apiMux)
 	authedAPI.SetGuard(authGuard)
