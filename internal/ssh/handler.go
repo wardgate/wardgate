@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -97,7 +98,7 @@ func (h *Handler) handleExec(w http.ResponseWriter, r *http.Request) {
 
 	if decision.Action == policy.Ask {
 		if h.approvals == nil {
-			http.Error(w, "ask action requires approval manager configuration", http.StatusServiceUnavailable)
+			http.Error(w, approval.NoApproverMessage, http.StatusForbidden)
 			return
 		}
 
@@ -115,6 +116,10 @@ func (h *Handler) handleExec(w http.ResponseWriter, r *http.Request) {
 			Summary:     summary,
 			Body:        req.Command,
 		})
+		if errors.Is(err, approval.ErrNoApprover) {
+			http.Error(w, approval.NoApproverMessage, http.StatusForbidden)
+			return
+		}
 		if err != nil {
 			http.Error(w, fmt.Sprintf("approval failed: %v", err), http.StatusForbidden)
 			return

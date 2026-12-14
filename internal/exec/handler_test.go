@@ -75,6 +75,9 @@ func TestExecHandler_Evaluate_AskWithoutManager(t *testing.T) {
 
 	var resp EvaluateResponse
 	json.NewDecoder(rec.Body).Decode(&resp)
+	if resp.Message != "approval required but no approver is configured" {
+		t.Errorf("unexpected message: %q", resp.Message)
+	}
 	if resp.Action != "deny" {
 		t.Errorf("expected action 'deny', got %q", resp.Action)
 	}

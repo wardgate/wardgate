@@ -138,9 +138,10 @@ func TestProxy_AskAction_NoApprovalManager(t *testing.T) {
 
 	p.ServeHTTP(rec, asAgent(req))
 
-	// Should fail gracefully when no approval manager
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("expected 503 for ask without approval manager, got %d", rec.Code)
+	// Without anyone who can decide, an ask is denied like on every other
+	// endpoint kind.
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("expected 403 for ask without approval manager, got %d", rec.Code)
 	}
 }
 

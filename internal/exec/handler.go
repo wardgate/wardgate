@@ -2,6 +2,7 @@ package exec
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -127,10 +128,10 @@ func (h *Handler) handleEvaluate(w http.ResponseWriter, r *http.Request) {
 		})
 
 	case policy.Ask:
-		if h.approvalMgr == nil {
+		if !h.approvalMgr.CanDecide() {
 			writeJSON(w, http.StatusForbidden, EvaluateResponse{
 				Action:  "deny",
-				Message: "approval required but no approval manager configured",
+				Message: approval.NoApproverMessage,
 			})
 			return
 		}
@@ -164,6 +165,13 @@ func (h *Handler) handleEvaluate(w http.ResponseWriter, r *http.Request) {
 			Headers:     headers,
 		})
 
+		if errors.Is(err, approval.ErrNoApprover) {
+			writeJSON(w, http.StatusForbidden, EvaluateResponse{
+				Action:  "deny",
+				Message: approval.NoApproverMessage,
+			})
+			return
+		}
 		if err != nil {
 			writeJSON(w, http.StatusGatewayTimeout, EvaluateResponse{
 				Action:  "deny",

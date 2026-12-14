@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -150,11 +151,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if decision.Action == policy.Ask {
-			if p.approvals == nil {
-				http.Error(w, "ask action requires approval manager configuration", http.StatusServiceUnavailable)
+			if !p.approvals.CanDecide() {
+				http.Error(w, approval.NoApproverMessage, http.StatusForbidden)
 				return
 			}
 			approved, err := p.approvals.RequestApproval(r.Context(), p.endpointName, r.Method, r.URL.Path, agentID)
+			if errors.Is(err, approval.ErrNoApprover) {
+				http.Error(w, approval.NoApproverMessage, http.StatusForbidden)
+				return
+			}
 			if err != nil {
 				http.Error(w, fmt.Sprintf("approval failed: %v", err), http.StatusForbidden)
 				return

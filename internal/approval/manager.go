@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -68,6 +69,15 @@ type ApprovalRequest struct {
 	Headers     map[string]string
 }
 
+// ErrNoApprover is returned when approval is required but nobody can decide:
+// neither the admin key nor the approvals decide key is set. A notification
+// channel only tells the owner; it cannot decide.
+var ErrNoApprover = errors.New("approval required but no approver is configured")
+
+// NoApproverMessage is what every endpoint kind answers (with 403) when an
+// ask rule matches and nobody can decide.
+const NoApproverMessage = "approval required but no approver is configured"
+
 // Manager handles approval requests.
 type Manager struct {
 	mu           sync.RWMutex
@@ -77,6 +87,27 @@ type Manager struct {
 	baseURL      string
 	timeout      time.Duration
 	notifiers    []notify.Channel
+	noApprover   bool // true when no key that can decide is configured
+}
+
+// SetCanDecide says whether anyone can decide approvals (the admin key or
+// the approvals decide key is set). When nobody can, a request for approval
+// fails at once with ErrNoApprover and no pending request is created, so
+// nothing waits for a timeout that nobody can end.
+func (m *Manager) SetCanDecide(can bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.noApprover = !can
+}
+
+// CanDecide reports whether anyone can decide approvals.
+func (m *Manager) CanDecide() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return !m.noApprover
 }
 
 // NewManager creates a new approval manager.
@@ -120,6 +151,10 @@ func (m *Manager) RequestApproval(ctx context.Context, endpoint, method, path, a
 // RequestApprovalWithContent creates a new approval request with full content and notifies.
 // It blocks until approved, denied, or timeout.
 func (m *Manager) RequestApprovalWithContent(ctx context.Context, ar ApprovalRequest) (bool, error) {
+	if !m.CanDecide() {
+		return false, ErrNoApprover
+	}
+
 	// Generate request ID
 	id := generateID()
 
@@ -177,6 +212,13 @@ func (m *Manager) RequestApprovalWithContent(ctx context.Context, ar ApprovalReq
 		m.mu.Unlock()
 		return false, fmt.Errorf("approval timeout")
 	case <-ctx.Done():
+		// The caller is gone (the agent disconnected), so a decision could
+		// not be delivered. Do not leave the request pending.
+		m.mu.Lock()
+		if req.Status == Pending {
+			req.Status = Expired
+		}
+		m.mu.Unlock()
 		return false, ctx.Err()
 	}
 }

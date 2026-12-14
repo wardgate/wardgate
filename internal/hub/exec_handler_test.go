@@ -195,6 +195,9 @@ func TestConclaveExecHandler_AskWithoutManager(t *testing.T) {
 
 	var resp ConclaveExecResponse
 	json.NewDecoder(rec.Body).Decode(&resp)
+	if resp.Message != "approval required but no approver is configured" {
+		t.Errorf("unexpected message: %q", resp.Message)
+	}
 	if resp.Action != "deny" {
 		t.Errorf("expected action 'deny', got %q", resp.Action)
 	}
@@ -548,6 +551,11 @@ func TestConclaveRunHandler_AskWithoutManager(t *testing.T) {
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
+	}
+	var resp ConclaveExecResponse
+	json.NewDecoder(rec.Body).Decode(&resp)
+	if resp.Action != "deny" || resp.Message != "approval required but no approver is configured" {
+		t.Errorf("unexpected response: %+v", resp)
 	}
 }
 

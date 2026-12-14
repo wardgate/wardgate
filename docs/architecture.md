@@ -228,7 +228,7 @@ For sensitive operations, Wardgate can require human approval:
 ```
 1. Agent requests DELETE /tasks/123
 2. Policy matches: action: ask
-3. Wardgate sends notification (Slack/webhook)
+3. Wardgate lists the approval in the Web UI and sends a notification if a channel is configured (Slack/webhook)
    ┌─────────────────────────────────────────────┐
    │ 🔔 Approval Required                        │
    │                                             │

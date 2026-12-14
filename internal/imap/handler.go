@@ -3,6 +3,7 @@ package imap
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wardgate/wardgate/internal/approval"
 	"github.com/wardgate/wardgate/internal/auth"
 	"github.com/wardgate/wardgate/internal/filter"
 	"github.com/wardgate/wardgate/internal/policy"
@@ -22,6 +24,11 @@ type PoolGetter interface {
 	Put(endpoint string, conn Connection)
 }
 
+// ApprovalRequester is the interface for requesting approval.
+type ApprovalRequester interface {
+	RequestApprovalWithContent(ctx context.Context, req approval.ApprovalRequest) (bool, error)
+}
+
 // HandlerConfig configures the IMAP handler.
 type HandlerConfig struct {
 	EndpointName     string
@@ -30,10 +37,16 @@ type HandlerConfig struct {
 
 // Handler handles REST requests for IMAP operations.
 type Handler struct {
-	pool   PoolGetter
-	engine *policy.Engine
-	config HandlerConfig
-	filter *filter.Filter
+	pool      PoolGetter
+	engine    *policy.Engine
+	config    HandlerConfig
+	filter    *filter.Filter
+	approvals ApprovalRequester
+}
+
+// SetApprovalManager sets the approval manager for ask workflows.
+func (h *Handler) SetApprovalManager(m ApprovalRequester) {
+	h.approvals = m
 }
 
 // NewHandler creates a new IMAP REST handler.
@@ -69,6 +82,34 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, decision.Message, http.StatusTooManyRequests)
 		return
+	}
+
+	// An ask decision must never execute without approval.
+	if decision.Action == policy.Ask {
+		if h.approvals == nil {
+			http.Error(w, approval.NoApproverMessage, http.StatusForbidden)
+			return
+		}
+		approved, err := h.approvals.RequestApprovalWithContent(r.Context(), approval.ApprovalRequest{
+			Endpoint:    h.config.EndpointName,
+			Method:      r.Method,
+			Path:        r.URL.Path,
+			AgentID:     agentID,
+			ContentType: "imap",
+			Summary:     fmt.Sprintf("IMAP on %s: %s %s", h.config.EndpointName, r.Method, r.URL.Path),
+		})
+		if errors.Is(err, approval.ErrNoApprover) {
+			http.Error(w, approval.NoApproverMessage, http.StatusForbidden)
+			return
+		}
+		if err != nil {
+			http.Error(w, fmt.Sprintf("approval failed: %v", err), http.StatusForbidden)
+			return
+		}
+		if !approved {
+			http.Error(w, "request denied by approver", http.StatusForbidden)
+			return
+		}
 	}
 
 	// Get connection from pool

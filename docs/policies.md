@@ -138,12 +138,14 @@ Requires human approval before proceeding. The request blocks until approved, de
 
 When an `ask` rule matches:
 
-1. Request is held pending
-2. Notification sent to configured channels (Slack, webhook)
-3. Human clicks approve or deny link
+1. Request is held pending and appears in the Web UI and the approvals API
+2. Notification sent to configured channels (Slack, webhook), if any
+3. Human approves or denies in the Web UI, with the CLI or through the approvals API
 4. Request proceeds or returns 403
 
 **Note:** The agent blocks while waiting. Configure `notify.timeout` to limit wait time.
+
+An approval needs someone who can decide it: the admin key or the approvals decide key must be set. Without one, a request that matches an `ask` rule is denied at once with 403. A notification channel is optional. This works the same on every endpoint kind, including IMAP. See [Who Can Decide an Approval](config.md#who-can-decide-an-approval).
 
 ## Rate Limiting
 

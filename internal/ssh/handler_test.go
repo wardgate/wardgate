@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/wardgate/wardgate/internal/approval"
@@ -275,8 +276,11 @@ func TestHandler_AskWorkflowNoManager(t *testing.T) {
 
 	handler.ServeHTTP(rec, asAgent(req))
 
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("expected 503, got %d", rec.Code)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("expected 403, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "approval required but no approver is configured") {
+		t.Errorf("unexpected message: %q", rec.Body.String())
 	}
 }
 

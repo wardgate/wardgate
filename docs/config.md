@@ -350,7 +350,7 @@ Notes:
 - A scoped key with leading or trailing whitespace or a control character (for example a newline left over from a key file) is refused at startup: HTTP strips that whitespace, so the key could never be sent as configured. For the admin key this is a warning only, so existing setups keep working.
 - Every approve and deny is logged with the scope of the key it came through, for example `Approval 9e1d0d702f1ab5bb approved via decide key (agent "my-agent", endpoint "todoist-api", POST "/tasks")`. The key itself is never logged.
 - When a scoped key is set, the name `ui` is reserved: Wardgate refuses to start if an endpoint is named `ui`, because `/ui/` belongs to the approvals API. (With only the admin key, an endpoint named `ui` is shadowed by the Web UI, as before.)
-- Approval requests only reach the API when a notification channel (`notify.webhook` or `notify.slack`) is configured. Without one, an `ask` rule on an HTTP endpoint answers `503` and the pending list stays empty. The SMTP, SSH and exec adapters behave the same way. Conclave commands do reach the API without `notify`. This applies to the admin key as well.
+- Approval requests reach the API with or without a notification channel. An `ask` rule creates a pending approval when someone can decide it, that is when the admin key or the decide key is set and not empty. The read key and a notification channel cannot decide. See [Who Can Decide an Approval](#who-can-decide-an-approval).
 - An environment variable that is set but empty disables that key, with a warning at startup.
 
 #### Listen Address Examples
@@ -630,6 +630,19 @@ notify:
   slack:
     webhook_url: "https://hooks.slack.com/services/..."
 ```
+
+#### Who Can Decide an Approval
+
+The `notify` section is optional. A notification channel only tells the owner that an approval is waiting; it cannot decide one.
+
+An approval can be decided when the admin key (`server.admin_key_env`) or the approvals decide key (`server.approvals_decide_key_env`) is set and not empty. The decision is made in the Web UI, with the CLI or through the approvals API.
+
+- **With a key that can decide**, an `ask` creates a pending approval and waits for a decision or for `notify.timeout` (default 5 minutes). The approval is visible in the Web UI and in the approvals API, to the read, decide and admin keys. This is the same on every endpoint kind (HTTP, SMTP, SSH, IMAP, exec) and on conclaves. Notifications are sent only if a channel is configured.
+- **Without one**, Wardgate still starts, and logs one warning for each endpoint or conclave that can ask: `Warning: endpoint "x" has rules that ask for approval, but no admin key or approvals decide key is set; those requests will be denied`. Such a request is denied at once with `403` and the message `approval required but no approver is configured` (as plain text on HTTP, SMTP, SSH and IMAP endpoints, as JSON with `"action":"deny"` on exec endpoints and conclaves). No approval is created. A read key alone, or an admin key variable that is set but empty, counts as no key.
+
+After a decision the answers are: denied by the approver `403` everywhere; timeout `403` on HTTP, SMTP, SSH and IMAP endpoints and `504` on exec endpoints and conclaves.
+
+When the agent disconnects while it waits, the approval is marked expired and leaves the pending list.
 
 ### notify.webhook
 

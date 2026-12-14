@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -221,10 +222,10 @@ func (h *ExecHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if needsApproval {
-		if h.approvalMgr == nil {
+		if !h.approvalMgr.CanDecide() {
 			writeJSON(w, http.StatusForbidden, ConclaveExecResponse{
 				Action:  "deny",
-				Message: "approval required but no approval manager configured",
+				Message: approval.NoApproverMessage,
 			})
 			return
 		}
@@ -244,6 +245,13 @@ func (h *ExecHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"Conclave": conclaveName,
 			},
 		})
+		if errors.Is(err, approval.ErrNoApprover) {
+			writeJSON(w, http.StatusForbidden, ConclaveExecResponse{
+				Action:  "deny",
+				Message: approval.NoApproverMessage,
+			})
+			return
+		}
 		if err != nil {
 			writeJSON(w, http.StatusGatewayTimeout, ConclaveExecResponse{
 				Action:  "deny",
@@ -485,10 +493,10 @@ func (h *ExecHandler) handleRun(w http.ResponseWriter, r *http.Request, conclave
 	}
 
 	if action == "ask" {
-		if h.approvalMgr == nil {
+		if !h.approvalMgr.CanDecide() {
 			writeJSON(w, http.StatusForbidden, ConclaveExecResponse{
 				Action:  "deny",
-				Message: "approval required but no approval manager configured",
+				Message: approval.NoApproverMessage,
 			})
 			return
 		}
@@ -508,6 +516,13 @@ func (h *ExecHandler) handleRun(w http.ResponseWriter, r *http.Request, conclave
 				"Conclave": conclaveName,
 			},
 		})
+		if errors.Is(err, approval.ErrNoApprover) {
+			writeJSON(w, http.StatusForbidden, ConclaveExecResponse{
+				Action:  "deny",
+				Message: approval.NoApproverMessage,
+			})
+			return
+		}
 		if err != nil {
 			writeJSON(w, http.StatusGatewayTimeout, ConclaveExecResponse{
 				Action:  "deny",

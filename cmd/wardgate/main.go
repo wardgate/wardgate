@@ -25,7 +25,6 @@ import (
 	"github.com/wardgate/wardgate/internal/hub"
 	"github.com/wardgate/wardgate/internal/imap"
 	"github.com/wardgate/wardgate/internal/manage"
-	"github.com/wardgate/wardgate/internal/notify"
 	"github.com/wardgate/wardgate/internal/policy"
 	"github.com/wardgate/wardgate/internal/proxy"
 	"github.com/wardgate/wardgate/internal/seal"
@@ -149,31 +148,15 @@ func main() {
 	auditLog.SetStore(logStore)
 	auditLog.SetStoreBodies(cfg.Server.Logging.StoreBodies)
 
-	// Setup approval manager if notifications are configured
-	var approvalMgr *approval.Manager
-	if cfg.Notify.Slack != nil || cfg.Notify.Webhook != nil {
-		timeout := 5 * time.Minute
-		if cfg.Notify.Timeout != "" {
-			if d, err := time.ParseDuration(cfg.Notify.Timeout); err == nil {
-				timeout = d
-			}
-		}
-
-		baseURL := cfg.Server.BaseURL
-		if baseURL == "" {
-			baseURL = "http://localhost" + cfg.Server.Listen
-		}
-
-		approvalMgr = approval.NewManager(baseURL, timeout)
-
-		// Add notification channels
-		if cfg.Notify.Slack != nil && cfg.Notify.Slack.WebhookURL != "" {
-			approvalMgr.AddNotifier(notify.NewSlackChannel(cfg.Notify.Slack.WebhookURL))
-			log.Printf("Slack notifications enabled")
-		}
-		if cfg.Notify.Webhook != nil && cfg.Notify.Webhook.URL != "" {
-			approvalMgr.AddNotifier(notify.NewWebhookChannel(cfg.Notify.Webhook.URL, cfg.Notify.Webhook.Headers))
-			log.Printf("Webhook notifications enabled")
+	// One approval manager for every handler, with or without a notification
+	// channel. Who can decide: the admin key or the approvals decide key.
+	approvalMgr, notifiers := newApprovalManager(cfg, os.Getenv)
+	for _, name := range notifiers {
+		log.Printf("%s notifications enabled", name)
+	}
+	if !approvalMgr.CanDecide() {
+		for _, who := range canAsk(cfg) {
+			log.Printf("Warning: %s has rules that ask for approval, but no admin key or approvals decide key is set; those requests will be denied", who)
 		}
 	}
 
@@ -222,6 +205,7 @@ func main() {
 				EndpointName:     name,
 				ConnectionConfig: connCfg,
 			})
+			imapHandler.SetApprovalManager(approvalMgr)
 			h = auditMiddleware(auditLog, name, imapHandler)
 			log.Printf("Registered IMAP endpoint: /%s/ -> %s:%d", name, connCfg.Host, connCfg.Port)
 
@@ -245,9 +229,7 @@ func main() {
 			}
 
 			smtpHandler := smtp.NewHandler(smtpClient, engine, smtpHandlerCfg)
-			if approvalMgr != nil {
-				smtpHandler.SetApprovalManager(approvalMgr)
-			}
+			smtpHandler.SetApprovalManager(approvalMgr)
 			h = auditMiddleware(auditLog, name, smtpHandler)
 			log.Printf("Registered SMTP endpoint: /%s/ -> %s:%d", name, smtpConnCfg.Host, smtpConnCfg.Port)
 
@@ -265,25 +247,19 @@ func main() {
 				EndpointName:     name,
 				ConnectionConfig: sshConnCfg,
 			})
-			if approvalMgr != nil {
-				sshHandler.SetApprovalManager(approvalMgr)
-			}
+			sshHandler.SetApprovalManager(approvalMgr)
 			h = auditMiddleware(auditLog, name, sshHandler)
 			log.Printf("Registered SSH endpoint: /%s/ -> %s:%d", name, sshConnCfg.Host, sshConnCfg.Port)
 
 		case "exec":
 			execHandler := execpkg.NewHandler(engine, name)
-			if approvalMgr != nil {
-				execHandler.SetApprovalManager(approvalMgr)
-			}
+			execHandler.SetApprovalManager(approvalMgr)
 			h = auditMiddleware(auditLog, name, execHandler)
 			log.Printf("Registered exec endpoint: /%s/", name)
 
 		default: // "http" or unspecified
 			p := proxy.NewWithName(name, endpoint, vault, engine)
-			if approvalMgr != nil {
-				p.SetApprovalManager(approvalMgr)
-			}
+			p.SetApprovalManager(approvalMgr)
 			p.SetGrantStore(grantStore)
 			if sealer != nil {
 				p.SetSealer(sealer)
@@ -371,20 +347,6 @@ func main() {
 		decideKey = os.Getenv(cfg.Server.ApprovalsDecideKeyEnv)
 	}
 	if adminKey != "" || readKey != "" || decideKey != "" {
-		if approvalMgr == nil {
-			// Create approval manager even without notifiers for admin UI
-			timeout := 5 * time.Minute
-			if cfg.Notify.Timeout != "" {
-				if d, err := time.ParseDuration(cfg.Notify.Timeout); err == nil {
-					timeout = d
-				}
-			}
-			baseURL := cfg.Server.BaseURL
-			if baseURL == "" {
-				baseURL = "http://localhost" + cfg.Server.Listen
-			}
-			approvalMgr = approval.NewManager(baseURL, timeout)
-		}
 		adminHandler := approval.NewAdminHandler(approvalMgr, adminKey)
 		adminHandler.SetReadKey(readKey)
 		adminHandler.SetDecideKey(decideKey)
@@ -419,9 +381,7 @@ func main() {
 
 		// Conclave exec handler (behind agent auth)
 		conclaveExecHandler := hub.NewExecHandler(conclaveHub, cfg.Conclaves)
-		if approvalMgr != nil {
-			conclaveExecHandler.SetApprovalManager(approvalMgr)
-		}
+		conclaveExecHandler.SetApprovalManager(approvalMgr)
 		conclaveExecHandler.SetGrantStore(grantStore)
 		apiMux.Handle("/conclaves/", http.StripPrefix("/conclaves", auditMiddleware(auditLog, "conclaves", conclaveExecHandler)))
 

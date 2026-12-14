@@ -2,6 +2,7 @@ package smtp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -160,7 +161,7 @@ func (h *Handler) handleSend(w http.ResponseWriter, r *http.Request, agentID str
 	// Handle approval workflow
 	if needsApproval {
 		if h.approvals == nil {
-			http.Error(w, "ask action requires approval manager configuration", http.StatusServiceUnavailable)
+			http.Error(w, approval.NoApproverMessage, http.StatusForbidden)
 			return
 		}
 
@@ -181,6 +182,10 @@ func (h *Handler) handleSend(w http.ResponseWriter, r *http.Request, agentID str
 			Body:        string(emailJSON),
 			Headers:     map[string]string{"Content-Type": "application/json"},
 		})
+		if errors.Is(err, approval.ErrNoApprover) {
+			http.Error(w, approval.NoApproverMessage, http.StatusForbidden)
+			return
+		}
 		if err != nil {
 			http.Error(w, fmt.Sprintf("approval failed: %v", err), http.StatusForbidden)
 			return

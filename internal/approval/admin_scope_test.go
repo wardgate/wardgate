@@ -442,11 +442,11 @@ func TestAdminHandler_ScopedGetPendingOnly(t *testing.T) {
 		t.Errorf("timed out request with read key: expected 404, got %d", rec.Code)
 	}
 
-	// Past its expiry but still marked pending: the agent disconnected, so
-	// nothing set the status to expired.
+	// The agent disconnected while waiting: the manager marks the request
+	// expired, so it does not stay pending.
 	id = startDisconnected(t, short)
-	if req, _ := short.Get(id); req.Status != Pending {
-		t.Fatalf("test setup: expected status still pending, got %s", req.Status)
+	if req, _ := short.Get(id); req.Status != Expired {
+		t.Fatalf("expected a disconnected request to be marked expired, got %s", req.Status)
 	}
 	for _, key := range []string{testReadKey, testDecideKey} {
 		if rec := doRequest(hs, http.MethodGet, "/ui/api/approvals/"+id, key); rec.Code != http.StatusNotFound {
