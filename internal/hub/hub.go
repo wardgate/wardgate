@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/wardgate/wardgate/internal/auth"
+	"github.com/wardgate/wardgate/internal/authguard"
 )
 
 // Message types (shared protocol with wardgate-exec).
@@ -56,9 +59,10 @@ func (c *conclaveConn) sendJSON(v interface{}) error {
 
 // Hub manages WebSocket connections from conclaves.
 type Hub struct {
-	version   string
-	validKeys map[string]string // key -> conclave name
-	upgrader  websocket.Upgrader
+	version  string
+	keys     []conclaveKey    // every configured conclave key
+	guard    *authguard.Guard // limits wrong keys per source (nil = no limit)
+	upgrader websocket.Upgrader
 
 	mu    sync.RWMutex
 	conns map[string]*conclaveConn // name -> conn
@@ -67,22 +71,38 @@ type Hub struct {
 	pongTimeout  time.Duration
 }
 
+type conclaveKey struct {
+	key  string
+	name string
+}
+
+// errInvalidConclaveKey is the refusal that counts as a failed attempt.
+var errInvalidConclaveKey = errors.New("invalid conclave key")
+
+// errMissingConclaveAuth is returned when no bearer key was presented.
+var errMissingConclaveAuth = errors.New("missing or invalid authorization header")
+
+// SetGuard sets the guard that limits attempts with wrong keys.
+func (h *Hub) SetGuard(g *authguard.Guard) {
+	h.guard = g
+}
+
 // NewHub creates a new conclave hub.
 // conclaves maps conclave name -> key_env name.
 func NewHub(version string, conclaves map[string]ConclaveConfig) *Hub {
-	validKeys := make(map[string]string)
+	var keys []conclaveKey
 	for _, cc := range conclaves {
 		key := os.Getenv(cc.KeyEnv)
 		if key != "" {
-			validKeys[key] = cc.Name
+			keys = append(keys, conclaveKey{key: key, name: cc.Name})
 		} else {
 			log.Printf("Warning: conclave %q key env %s is empty, conclave cannot connect", cc.Name, cc.KeyEnv)
 		}
 	}
 
 	return &Hub{
-		version:   version,
-		validKeys: validKeys,
+		version: version,
+		keys:    keys,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
@@ -94,12 +114,26 @@ func NewHub(version string, conclaves map[string]ConclaveConfig) *Hub {
 
 // ServeHTTP handles WebSocket upgrade requests from conclaves at /conclaves/ws.
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A source that keeps sending wrong keys is refused before any key is
+	// looked at.
+	source := h.guard.Source(r)
+	if retry, blocked := h.guard.Blocked(authguard.SurfaceConclave, source); blocked {
+		authguard.Refuse(w, retry)
+		return
+	}
+
 	// Authenticate
 	name, err := h.authenticate(r)
 	if err != nil {
+		// A wrong or missing key counts as a failed attempt. A valid key
+		// with the wrong conclave name does not: the key was right.
+		if errors.Is(err, errInvalidConclaveKey) || errors.Is(err, errMissingConclaveAuth) {
+			h.guard.Fail(authguard.SurfaceConclave, source)
+		}
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
+	h.guard.Success(authguard.SurfaceConclave, source)
 
 	// Check for duplicate connection
 	h.mu.RLock()
@@ -162,13 +196,27 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) authenticate(r *http.Request) (string, error) {
 	authHeader := r.Header.Get("Authorization")
 	if !strings.HasPrefix(authHeader, "Bearer ") {
-		return "", fmt.Errorf("missing or invalid authorization header")
+		return "", errMissingConclaveAuth
 	}
 
 	token := strings.TrimPrefix(authHeader, "Bearer ")
-	expectedName, ok := h.validKeys[token]
-	if !ok {
-		return "", fmt.Errorf("invalid conclave key")
+
+	// Compare with every configured key in constant time, without stopping at
+	// the first match.
+	expectedName, matches := "", 0
+	for _, k := range h.keys {
+		if auth.KeyMatches(token, k.key) {
+			expectedName = k.name
+			matches++
+		}
+	}
+	if matches > 1 {
+		// Startup refuses duplicate keys; never pick one of several conclaves.
+		log.Printf("auth: refused a conclave key that is configured for more than one conclave")
+		return "", errInvalidConclaveKey
+	}
+	if matches == 0 {
+		return "", errInvalidConclaveKey
 	}
 
 	// Verify the claimed name matches the key
@@ -337,9 +385,10 @@ func (h *Hub) Conclaves() []ConclaveInfo {
 	defer h.mu.RUnlock()
 
 	var infos []ConclaveInfo
-	// Include all known names (from validKeys)
+	// Include all known names (from the configured keys)
 	seen := make(map[string]bool)
-	for _, name := range h.validKeys {
+	for _, k := range h.keys {
+		name := k.name
 		if seen[name] {
 			continue
 		}

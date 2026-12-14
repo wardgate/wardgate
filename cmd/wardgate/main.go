@@ -16,6 +16,7 @@ import (
 	"github.com/wardgate/wardgate/internal/approval"
 	"github.com/wardgate/wardgate/internal/audit"
 	"github.com/wardgate/wardgate/internal/auth"
+	"github.com/wardgate/wardgate/internal/authguard"
 	"github.com/wardgate/wardgate/internal/config"
 	"github.com/wardgate/wardgate/internal/discovery"
 	execpkg "github.com/wardgate/wardgate/internal/exec"
@@ -338,8 +339,16 @@ func main() {
 	discoveryHandler := discovery.NewHandler(endpointInfos)
 	apiMux.Handle("/endpoints", discoveryHandler)
 
+	// One guard limits wrong keys on all three surfaces (agent API, admin
+	// and approvals API, conclave WebSocket), counted per surface.
+	authGuard, err := authguard.New(cfg.Server.TrustedProxies)
+	if err != nil {
+		log.Fatalf("Failed to set up the authentication guard: %v", err)
+	}
+
 	// Wrap API endpoints with agent authentication
 	authedAPI := auth.NewAgentAuthMiddleware(cfg.Agents, cfg.Server.JWT, apiMux)
+	authedAPI.SetGuard(authGuard)
 
 	// Create root mux
 	rootMux := http.NewServeMux()
@@ -379,6 +388,7 @@ func main() {
 		adminHandler := approval.NewAdminHandler(approvalMgr, adminKey)
 		adminHandler.SetReadKey(readKey)
 		adminHandler.SetDecideKey(decideKey)
+		adminHandler.SetGuard(authGuard)
 		adminHandler.SetLogStore(logStore)
 		adminHandler.SetGrantStore(grantStore)
 		uiHandler := approval.NewUIHandler(adminHandler)
@@ -404,6 +414,7 @@ func main() {
 			}
 		}
 		conclaveHub := hub.NewHub(version, conclaveConfigs)
+		conclaveHub.SetGuard(authGuard)
 		rootMux.Handle("/conclaves/ws", conclaveHub)
 
 		// Conclave exec handler (behind agent auth)

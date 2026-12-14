@@ -2,36 +2,49 @@ package auth
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/wardgate/wardgate/internal/authguard"
 	"github.com/wardgate/wardgate/internal/config"
 )
 
 // AgentAuthMiddleware validates agent authentication.
 type AgentAuthMiddleware struct {
-	validKeys map[string]string // key -> agent ID
-	jwtSecret []byte            // HMAC secret for JWT validation (nil = disabled)
-	jwtIssuer string            // expected issuer (empty = skip check)
-	jwtAud    string            // expected audience (empty = skip check)
+	keys      []agentKey       // every configured static key
+	guard     *authguard.Guard // limits wrong keys per source (nil = no limit)
+	jwtSecret []byte           // HMAC secret for JWT validation (nil = disabled)
+	jwtIssuer string           // expected issuer (empty = skip check)
+	jwtAud    string           // expected audience (empty = skip check)
 	next      http.Handler
+}
+
+type agentKey struct {
+	key     string
+	agentID string
+}
+
+// SetGuard sets the guard that limits attempts with wrong keys.
+func (m *AgentAuthMiddleware) SetGuard(g *authguard.Guard) {
+	m.guard = g
 }
 
 // NewAgentAuthMiddleware creates a new agent auth middleware.
 func NewAgentAuthMiddleware(agents []config.AgentConfig, jwtCfg *config.JWTConfig, next http.Handler) *AgentAuthMiddleware {
-	validKeys := make(map[string]string)
+	var keys []agentKey
 	for _, agent := range agents {
 		key := os.Getenv(agent.KeyEnv)
 		if key != "" {
-			validKeys[key] = agent.ID
+			keys = append(keys, agentKey{key: key, agentID: agent.ID})
 		}
 	}
 
 	m := &AgentAuthMiddleware{
-		validKeys: validKeys,
-		next:      next,
+		keys: keys,
+		next: next,
 	}
 
 	if jwtCfg != nil {
@@ -51,21 +64,47 @@ func NewAgentAuthMiddleware(agents []config.AgentConfig, jwtCfg *config.JWTConfi
 
 // ServeHTTP implements http.Handler.
 func (m *AgentAuthMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A source that keeps sending wrong keys is refused before any key is
+	// looked at.
+	source := m.guard.Source(r)
+	if retry, blocked := m.guard.Blocked(authguard.SurfaceAgent, source); blocked {
+		authguard.Refuse(w, retry)
+		return
+	}
+
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
+		m.guard.Fail(authguard.SurfaceAgent, source)
 		http.Error(w, "missing authorization header", http.StatusUnauthorized)
 		return
 	}
 
 	if !strings.HasPrefix(authHeader, "Bearer ") {
+		m.guard.Fail(authguard.SurfaceAgent, source)
 		http.Error(w, "invalid authorization header format", http.StatusUnauthorized)
 		return
 	}
 
 	token := strings.TrimPrefix(authHeader, "Bearer ")
 
-	// Try static key lookup first (fast path)
-	if agentID, ok := m.validKeys[token]; ok {
+	// Compare with every configured key in constant time, without stopping at
+	// the first match, so the time taken says nothing about the keys.
+	agentID, matches := "", 0
+	for _, k := range m.keys {
+		if KeyMatches(token, k.key) {
+			agentID = k.agentID
+			matches++
+		}
+	}
+	if matches > 1 {
+		// Startup refuses duplicate keys; never pick one of several agents.
+		log.Printf("auth: refused an agent key that is configured for more than one agent")
+		m.guard.Fail(authguard.SurfaceAgent, source)
+		http.Error(w, "invalid agent key", http.StatusUnauthorized)
+		return
+	}
+	if matches == 1 {
+		m.guard.Success(authguard.SurfaceAgent, source)
 		m.serveAs(w, r, agentID)
 		return
 	}
@@ -73,11 +112,13 @@ func (m *AgentAuthMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	// Try JWT validation if configured
 	if m.jwtSecret != nil {
 		if agentID, err := m.validateJWT(token); err == nil {
+			m.guard.Success(authguard.SurfaceAgent, source)
 			m.serveAs(w, r, agentID)
 			return
 		}
 	}
 
+	m.guard.Fail(authguard.SurfaceAgent, source)
 	http.Error(w, "invalid agent key", http.StatusUnauthorized)
 }
 

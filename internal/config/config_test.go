@@ -2350,3 +2350,37 @@ func TestValidateEnv_AdminKeyWhitespaceWarns(t *testing.T) {
 		t.Errorf("warning must not contain the key value: %q", out)
 	}
 }
+
+func TestLoadConfig_TrustedProxies(t *testing.T) {
+	base := `
+server:
+  listen: ":8080"
+  trusted_proxies: [%s]
+agents:
+  - id: a
+    key_env: A_KEY
+endpoints:
+  api:
+    upstream: https://api.example.com
+    auth:
+      type: bearer
+      credential_env: API_KEY
+`
+	cfg, err := LoadFromReader(strings.NewReader(fmt.Sprintf(base, `"10.0.0.0/8", "127.0.0.1", "fd00::/8"`)))
+	if err != nil {
+		t.Fatalf("valid trusted_proxies refused: %v", err)
+	}
+	if len(cfg.Server.TrustedProxies) != 3 {
+		t.Errorf("trusted_proxies = %v", cfg.Server.TrustedProxies)
+	}
+
+	_, err = LoadFromReader(strings.NewReader(fmt.Sprintf(base, `"10.0.0.0/8", "proxy.internal"`)))
+	if err == nil || !strings.Contains(err.Error(), "server.trusted_proxies") || !strings.Contains(err.Error(), "proxy.internal") {
+		t.Errorf("expected an error naming server.trusted_proxies and the entry, got %v", err)
+	}
+
+	cfg, err = LoadFromReader(strings.NewReader(strings.Replace(base, "  trusted_proxies: [%s]\n", "", 1)))
+	if err != nil || len(cfg.Server.TrustedProxies) != 0 {
+		t.Errorf("default must be empty: %v, %v", cfg, err)
+	}
+}

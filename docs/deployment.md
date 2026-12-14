@@ -122,6 +122,7 @@ go build -o wardgate ./cmd/wardgate
 - [ ] Configure firewall to only accept connections from trusted networks
 - [ ] Use strong, unique agent keys
 - [ ] Enable HTTPS via Caddy or your own reverse proxy
+- [ ] Behind a reverse proxy, set `server.trusted_proxies` so wrong keys are counted per client and not per proxy (see [Limit on Wrong Keys](config.md#limit-on-wrong-keys))
 
 ### Configuration
 

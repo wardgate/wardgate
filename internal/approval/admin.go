@@ -2,8 +2,6 @@ package approval
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -13,6 +11,8 @@ import (
 	"time"
 
 	"github.com/wardgate/wardgate/internal/audit"
+	"github.com/wardgate/wardgate/internal/auth"
+	"github.com/wardgate/wardgate/internal/authguard"
 	"github.com/wardgate/wardgate/internal/grants"
 )
 
@@ -172,6 +172,12 @@ type AdminHandler struct {
 	decideKey  string
 	logStore   *audit.Store
 	grantStore *grants.Store
+	guard      *authguard.Guard // limits wrong keys per source (nil = no limit)
+}
+
+// SetGuard sets the guard that limits attempts with wrong keys.
+func (h *AdminHandler) SetGuard(g *authguard.Guard) {
+	h.guard = g
 }
 
 // SetGrantStore sets the grant store for creating grants on approval.
@@ -207,11 +213,21 @@ func (h *AdminHandler) SetLogStore(store *audit.Store) {
 
 // ServeHTTP handles admin API requests.
 func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A source that keeps sending wrong keys is refused before any key is
+	// looked at.
+	source := h.guard.Source(r)
+	if retry, blocked := h.guard.Blocked(authguard.SurfaceAdmin, source); blocked {
+		authguard.Refuse(w, retry)
+		return
+	}
+
 	scope := h.keyScope(r)
 	if scope == ScopeNone {
+		h.guard.Fail(authguard.SurfaceAdmin, source)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	h.guard.Success(authguard.SurfaceAdmin, source)
 
 	rt := findAdminRoute(r.Method, r.URL.Path)
 	if scope != ScopeAdmin && (rt == nil || !rt.allows(scope)) {
@@ -236,13 +252,13 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // keyScope returns the scope of the bearer key in the request, or ScopeNone.
 // Keys are compared in constant time, and an empty (unset) key never matches.
 func (h *AdminHandler) keyScope(r *http.Request) KeyScope {
-	auth := r.Header.Get("Authorization")
-	if auth == "" {
+	header := r.Header.Get("Authorization")
+	if header == "" {
 		return ScopeNone
 	}
 
 	// Expect "Bearer <key>"
-	parts := strings.SplitN(auth, " ", 2)
+	parts := strings.SplitN(header, " ", 2)
 	if len(parts) != 2 || parts[0] != "Bearer" || parts[1] == "" {
 		return ScopeNone
 	}
@@ -258,22 +274,11 @@ func (h *AdminHandler) keyScope(r *http.Request) KeyScope {
 		{h.decideKey, ScopeDecide},
 		{h.readKey, ScopeRead},
 	} {
-		if keyMatches(parts[1], k.key) && scope == ScopeNone {
+		if auth.KeyMatches(parts[1], k.key) && scope == ScopeNone {
 			scope = k.scope
 		}
 	}
 	return scope
-}
-
-// keyMatches compares a presented key with a configured one in constant time.
-// Hashing first makes the comparison independent of the key lengths.
-func keyMatches(presented, configured string) bool {
-	if configured == "" {
-		return false
-	}
-	a := sha256.Sum256([]byte(presented))
-	b := sha256.Sum256([]byte(configured))
-	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
 }
 
 func (h *AdminHandler) handleList(w http.ResponseWriter, r *http.Request) {

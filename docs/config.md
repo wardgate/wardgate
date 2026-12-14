@@ -266,6 +266,7 @@ Server configuration.
 | `admin_key_env` | string | | Env var for admin key (enables Web UI at `/ui/` and CLI) |
 | `approvals_read_key_env` | string | | Env var for a key that may only list and view pending approvals (see [Scoped Approval Keys](#scoped-approval-keys)) |
 | `approvals_decide_key_env` | string | | Env var for a key that may also approve or deny single pending approvals (see [Scoped Approval Keys](#scoped-approval-keys)) |
+| `trusted_proxies` | []string | `[]` | CIDR ranges or single IPs of reverse proxies in front of Wardgate (see [Limit on Wrong Keys](#limit-on-wrong-keys)) |
 | `logging.max_entries` | int | `1000` | Max log entries to keep in memory for dashboard |
 | `logging.store_bodies` | bool | `false` | Store request bodies in logs (privacy consideration) |
 | `seal.key_env` | string | | Env var holding 32-byte hex AES-256 key for [sealed credentials](sealed-credentials.md) |
@@ -282,6 +283,28 @@ server:
     max_entries: 1000                        # Keep last 1000 requests in memory
     store_bodies: false                      # Don't store request bodies by default
 ```
+
+#### Limit on Wrong Keys
+
+Wardgate limits attempts with wrong keys on every surface that authenticates a caller: the agent API, the admin and approvals API under `/ui/api/`, and the conclave WebSocket.
+
+- Failures are counted per source address and per surface. Five failures within one minute block that source on that surface for 1 second. Each further failure doubles the block, up to 15 minutes. A quiet minute after the block ends resets the count.
+- While a source is blocked it gets `429` with a `Retry-After` header, and the key it sends is not looked at, also when it is the right key.
+- A request without an `Authorization` header counts as a failure. Requests with a valid key never count, and a successful authentication clears the count of that source. Refusals for other reasons (`403` for the scope of a key, `404`) do not count.
+- IPv6 sources are grouped by /64.
+- Each refused attempt is logged as `auth: refused <surface> key from <source> (<n> failures, blocked for <duration>)`. The key is never logged. Requests sent during a block are summarised in one line when the block is over.
+- The surfaces are counted separately. Wrong agent keys from an address do not block the web UI or the approvals API for that address.
+- Agents that share one source address (several agents on one host) share one counter on the agent surface. One agent that keeps sending wrong keys can therefore block the others on that host for the length of the block.
+
+By default the source is the remote address of the connection. Behind a reverse proxy that is the proxy for every client, so a single client could block everyone. List the proxy in `trusted_proxies`:
+
+```yaml
+server:
+  trusted_proxies:
+    - 172.16.0.0/12    # for example the Docker network Caddy runs in
+```
+
+Only when the connection comes from one of these addresses does Wardgate read `X-Forwarded-For`, and it takes the rightmost address that is not itself a trusted proxy. From any other address the header is ignored. Without `trusted_proxies` no header changes how a source is identified. The proxy must set or overwrite `X-Forwarded-For` itself (Caddy and nginx with `proxy_add_x_forwarded_for` do).
 
 #### Dynamic Grants
 

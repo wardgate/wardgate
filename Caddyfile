@@ -7,7 +7,13 @@
 #   DOMAIN=wardgate.example.com docker compose up -d
 
 {$DOMAIN:localhost} {
-	# Reverse proxy to Wardgate
+	# Reverse proxy to Wardgate.
+	# Caddy sets X-Forwarded-For. For Wardgate to count wrong keys per client
+	# instead of per proxy, list the address range Caddy connects from in
+	# config.yaml (the Docker network, for example):
+	#
+	#   server:
+	#     trusted_proxies: ["172.16.0.0/12"]
 	reverse_proxy wardgate:8080
 
 	# Enable compression

@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/wardgate/wardgate/internal/authguard"
 	"gopkg.in/yaml.v3"
 )
 
@@ -271,6 +272,11 @@ type ServerConfig struct {
 	// Scoped keys for the approvals API under /ui/api/ (optional).
 	ApprovalsReadKeyEnv   string `yaml:"approvals_read_key_env,omitempty"`   // Env var for a key that may only list and view pending approvals
 	ApprovalsDecideKeyEnv string `yaml:"approvals_decide_key_env,omitempty"` // Env var for a key that may also approve or deny single requests
+
+	// TrustedProxies lists the CIDR ranges (or single IPs) of reverse proxies
+	// in front of Wardgate. Only from these addresses is X-Forwarded-For used
+	// to find the client address for the limit on wrong keys.
+	TrustedProxies []string `yaml:"trusted_proxies,omitempty"`
 }
 
 // LoggingConfig holds logging dashboard settings.
@@ -594,6 +600,10 @@ func (c *Config) GetEndpointDescription(name string, ep Endpoint) string {
 }
 
 func (c *Config) validate() error {
+	if _, err := authguard.ParseProxies(c.Server.TrustedProxies); err != nil {
+		return fmt.Errorf("server.trusted_proxies: %v; use ranges such as 10.0.0.0/8 or single addresses", err)
+	}
+
 	// With a scoped approvals key, /ui/ is always served by the approvals API,
 	// so an endpoint named "ui" could never be reached.
 	if c.Server.ApprovalsReadKeyEnv != "" || c.Server.ApprovalsDecideKeyEnv != "" {
