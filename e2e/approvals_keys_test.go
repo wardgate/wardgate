@@ -76,6 +76,21 @@ func TestApprovalsKeys_TrailingWhitespaceAttack_E2E(t *testing.T) {
 			},
 		},
 		{
+			name: "agent key is admin key plus trailing whitespace, no scoped keys",
+			env:  map[string]string{"E2E_ADMIN_KEY": adminKey, "E2E_AGENT_KEY": adminKey + " \t"},
+			cfg: config.Config{
+				Server: config.ServerConfig{AdminKeyEnv: "E2E_ADMIN_KEY"},
+				Agents: []config.AgentConfig{{ID: "agent-a", KeyEnv: "E2E_AGENT_KEY"}},
+			},
+		},
+		{
+			name: "two agents with the same key",
+			env:  map[string]string{"E2E_AGENT_KEY": agentKey, "E2E_AGENT_KEY_2": agentKey},
+			cfg: config.Config{Agents: []config.AgentConfig{
+				{ID: "agent-a", KeyEnv: "E2E_AGENT_KEY"}, {ID: "agent-b", KeyEnv: "E2E_AGENT_KEY_2"},
+			}},
+		},
+		{
 			name: "decide key read from a file with a trailing newline",
 			env:  map[string]string{"E2E_ADMIN_KEY": adminKey, "E2E_DECIDE_KEY": "decide-" + agentKey + "\n"},
 			cfg: config.Config{Server: config.ServerConfig{

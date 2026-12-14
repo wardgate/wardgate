@@ -346,7 +346,7 @@ Notes:
 - Scoped keys work without `admin_key_env`. The Web UI at `/ui/` still needs the admin key and stays disabled without it.
 - A scoped key on a route it may not use gets `403 Forbidden`. An unknown or missing key gets `401 Unauthorized`, as before.
 - The history view is not part of either scope: it shows past decisions for all agents, which a system that only shows or decides pending requests does not need.
-- Each key must be unique. Wardgate refuses to start if a scoped key has the same value as the other scoped key, the admin key, an agent key, a conclave key, the JWT secret (`server.jwt`), the seal key (`server.seal.key_env`, compared ignoring letter case), an upstream credential (`credential_env`) or a value in `notify.webhook.headers` (also the part after a scheme word, as in `Bearer <token>`). Values are compared without surrounding whitespace, the way they arrive in an HTTP header.
+- Each key must be unique. Wardgate refuses to start if a scoped key has the same value as another key or secret. The same rule holds for the admin key, agent keys and conclave keys; see [Unique Keys](#unique-keys).
 - A scoped key with leading or trailing whitespace or a control character (for example a newline left over from a key file) is refused at startup: HTTP strips that whitespace, so the key could never be sent as configured. For the admin key this is a warning only, so existing setups keep working.
 - Every approve and deny is logged with the scope of the key it came through, for example `Approval 9e1d0d702f1ab5bb approved via decide key (agent "my-agent", endpoint "todoist-api", POST "/tasks")`. The key itself is never logged.
 - When a scoped key is set, the name `ui` is reserved: Wardgate refuses to start if an endpoint is named `ui`, because `/ui/` belongs to the approvals API. (With only the admin key, an endpoint named `ui` is shadowed by the Web UI, as before.)
@@ -380,6 +380,21 @@ agents:
 ```
 
 Agents authenticate using the `Authorization: Bearer <key>` header.
+
+#### Unique Keys
+
+Every key that authenticates a caller must have its own value: the admin key, the approvals read key, the approvals decide key, every agent key and every conclave key. Wardgate refuses to start when two of them are equal, because one caller would then be taken for another (an agent for another agent, or an agent for the admin).
+
+- Two agents (or two conclaves) may not point to the same environment variable either.
+- None of these keys may equal another secret Wardgate holds: the JWT secret (`server.jwt`), the seal key (`server.seal.key_env`, compared ignoring letter case), an upstream credential (`credential_env`) or a value in `notify.webhook.headers` (also the part after a scheme word, as in `Bearer <token>`).
+- Values are compared without surrounding whitespace, the way they arrive in an HTTP header. A key that differs from another only by a trailing newline counts as equal.
+- An empty key is disabled and is never compared.
+- The error names both settings and their environment variables, never a value, for example: `agent "a" (KEY_A) has the same value as agent "b" (KEY_B); each key must be unique`.
+- Two `agents` entries with the same `id` and different keys are accepted. That gives one agent two valid keys, which is useful while rotating a key.
+
+Upgrading from v0.19.0 or earlier: a configuration in which an agent key equals the admin key, another agent key or a conclave key used to load. It no longer does. Give each its own key.
+
+#### Agent Identity
 
 The agent identity always comes from the key (or the JWT `sub` claim) that authenticated the request. It is what policy rules, grants, rate limits, approvals, notifications and logs use. A request cannot name another agent:
 

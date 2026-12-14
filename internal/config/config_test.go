@@ -2189,17 +2189,229 @@ func TestValidateEnv_ApprovalsKeyReuseRefused(t *testing.T) {
 	}
 }
 
-// Existing configurations keep working: the new checks only involve the
-// scoped keys, so an admin key equal to an agent key is not newly refused.
-func TestValidateEnv_AdminKeyReuseUnchanged(t *testing.T) {
+// An admin key equal to an agent key used to be accepted (v0.19.0 only
+// checked the scoped keys). It gives the agent the admin API, so it is now
+// refused like any other duplicate.
+func TestValidateEnv_AdminKeyEqualsAgentKeyRefused(t *testing.T) {
 	t.Setenv("TEST_ADMIN_KEY", "same")
 	t.Setenv("TEST_AGENT_KEY", "same")
 	cfg := &Config{
 		Server: ServerConfig{AdminKeyEnv: "TEST_ADMIN_KEY"},
 		Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_AGENT_KEY"}},
 	}
-	if err := cfg.ValidateEnv(); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err := cfg.ValidateEnv(); err == nil {
+		t.Fatal("expected an error: the admin key equals an agent key")
+	}
+}
+
+func TestValidateEnv_KeysUnique(t *testing.T) {
+	const val = "k3y-v4lue-zq"
+	tests := []struct {
+		name    string
+		env     map[string]string
+		cfg     Config
+		mention []string
+	}{
+		{
+			name: "two agents with the same value",
+			env:  map[string]string{"TEST_KEY_A": val, "TEST_KEY_B": val},
+			cfg: Config{Agents: []AgentConfig{
+				{ID: "agent-a", KeyEnv: "TEST_KEY_A"}, {ID: "agent-b", KeyEnv: "TEST_KEY_B"},
+			}},
+			mention: []string{`agent "agent-a" (TEST_KEY_A) has the same value as agent "agent-b" (TEST_KEY_B)`, "each key must be unique"},
+		},
+		{
+			name: "two agents sharing one env var",
+			env:  map[string]string{"TEST_KEY_A": val},
+			cfg: Config{Agents: []AgentConfig{
+				{ID: "agent-a", KeyEnv: "TEST_KEY_A"}, {ID: "agent-b", KeyEnv: "TEST_KEY_A"},
+			}},
+			mention: []string{`agents "agent-a" and "agent-b" both use TEST_KEY_A`, "each agent needs its own key"},
+		},
+		{
+			name: "two agents, values differ only by whitespace",
+			env:  map[string]string{"TEST_KEY_A": val, "TEST_KEY_B": " " + val + "\n"},
+			cfg: Config{Agents: []AgentConfig{
+				{ID: "agent-a", KeyEnv: "TEST_KEY_A"}, {ID: "agent-b", KeyEnv: "TEST_KEY_B"},
+			}},
+			mention: []string{"agent-a", "agent-b", "TEST_KEY_A", "TEST_KEY_B"},
+		},
+		{
+			name: "agent key equals admin key, no scoped keys",
+			env:  map[string]string{"TEST_ADMIN_KEY": val, "TEST_KEY_A": val},
+			cfg: Config{
+				Server: ServerConfig{AdminKeyEnv: "TEST_ADMIN_KEY"},
+				Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_A"}},
+			},
+			mention: []string{"admin_key_env (TEST_ADMIN_KEY)", `agent "agent-a" (TEST_KEY_A)`},
+		},
+		{
+			name: "agent key equals admin key with trailing newline",
+			env:  map[string]string{"TEST_ADMIN_KEY": val + "\n", "TEST_KEY_A": val},
+			cfg: Config{
+				Server: ServerConfig{AdminKeyEnv: "TEST_ADMIN_KEY"},
+				Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_A"}},
+			},
+			mention: []string{"TEST_ADMIN_KEY", "agent-a"},
+		},
+		{
+			name: "agent key equals conclave key",
+			env:  map[string]string{"TEST_KEY_A": val, "TEST_CC_KEY": val},
+			cfg: Config{
+				Agents:    []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_A"}},
+				Conclaves: map[string]ConclaveConfig{"my-cc": {KeyEnv: "TEST_CC_KEY"}},
+			},
+			mention: []string{`agent "agent-a" (TEST_KEY_A)`, `conclave "my-cc" (TEST_CC_KEY)`},
+		},
+		{
+			name: "two conclaves with the same value",
+			env:  map[string]string{"TEST_CC_KEY": val, "TEST_CC_KEY_2": val},
+			cfg: Config{Conclaves: map[string]ConclaveConfig{
+				"cc-one": {KeyEnv: "TEST_CC_KEY"}, "cc-two": {KeyEnv: "TEST_CC_KEY_2"},
+			}},
+			mention: []string{`conclave "cc-one" (TEST_CC_KEY) has the same value as conclave "cc-two" (TEST_CC_KEY_2)`},
+		},
+		{
+			name: "two conclaves sharing one env var",
+			env:  map[string]string{"TEST_CC_KEY": val},
+			cfg: Config{Conclaves: map[string]ConclaveConfig{
+				"cc-one": {KeyEnv: "TEST_CC_KEY"}, "cc-two": {KeyEnv: "TEST_CC_KEY"},
+			}},
+			mention: []string{`conclaves "cc-one" and "cc-two" both use TEST_CC_KEY`},
+		},
+		{
+			name: "admin key equals conclave key",
+			env:  map[string]string{"TEST_ADMIN_KEY": val, "TEST_CC_KEY": val},
+			cfg: Config{
+				Server:    ServerConfig{AdminKeyEnv: "TEST_ADMIN_KEY"},
+				Conclaves: map[string]ConclaveConfig{"my-cc": {KeyEnv: "TEST_CC_KEY"}},
+			},
+			mention: []string{"TEST_ADMIN_KEY", "my-cc"},
+		},
+		{
+			name: "agent key equals JWT secret_env",
+			env:  map[string]string{"TEST_KEY_A": val, "TEST_JWT_SECRET": val},
+			cfg: Config{
+				Server: ServerConfig{JWT: &JWTConfig{SecretEnv: "TEST_JWT_SECRET"}},
+				Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_A"}},
+			},
+			mention: []string{"agent-a", "server.jwt.secret_env", "TEST_JWT_SECRET"},
+		},
+		{
+			name: "agent key equals inline JWT secret",
+			env:  map[string]string{"TEST_KEY_A": val},
+			cfg: Config{
+				Server: ServerConfig{JWT: &JWTConfig{Secret: val}},
+				Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_A"}},
+			},
+			mention: []string{"agent-a", "server.jwt.secret"},
+		},
+		{
+			name: "agent key equals seal key in another case",
+			env:  map[string]string{"TEST_KEY_A": "abcdef0123", "TEST_SEAL_KEY": "ABCDEF0123"},
+			cfg: Config{
+				Server: ServerConfig{Seal: &SealConfig{KeyEnv: "TEST_SEAL_KEY"}},
+				Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_A"}},
+			},
+			mention: []string{"agent-a", "server.seal.key_env"},
+		},
+		{
+			name: "agent key equals upstream credential",
+			env:  map[string]string{"TEST_KEY_A": val, "TEST_CRED": val},
+			cfg: Config{
+				Agents:    []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_A"}},
+				Endpoints: map[string]Endpoint{"todo": {Auth: AuthConfig{Type: "bearer", CredentialEnv: "TEST_CRED"}}},
+			},
+			mention: []string{"agent-a", `endpoint "todo"`, "TEST_CRED"},
+		},
+		{
+			name: "conclave key equals webhook header with scheme",
+			env:  map[string]string{"TEST_CC_KEY": val},
+			cfg: Config{
+				Conclaves: map[string]ConclaveConfig{"my-cc": {KeyEnv: "TEST_CC_KEY"}},
+				Notify: NotifyConfig{Webhook: &WebhookNotifyConfig{
+					URL: "http://localhost/hook", Headers: map[string]string{"Authorization": "Bearer " + val},
+				}},
+			},
+			mention: []string{"my-cc", "notify.webhook.headers"},
+		},
+		{
+			name: "admin key equals upstream credential",
+			env:  map[string]string{"TEST_ADMIN_KEY": val, "TEST_CRED": val},
+			cfg: Config{
+				Server:    ServerConfig{AdminKeyEnv: "TEST_ADMIN_KEY"},
+				Endpoints: map[string]Endpoint{"todo": {Auth: AuthConfig{Type: "bearer", CredentialEnv: "TEST_CRED"}}},
+			},
+			mention: []string{"TEST_ADMIN_KEY", `endpoint "todo"`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			err := tt.cfg.ValidateEnv()
+			if err == nil {
+				t.Fatal("expected an error for a reused key")
+			}
+			for _, want := range tt.mention {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error should mention %q: %v", want, err)
+				}
+			}
+			for _, v := range tt.env {
+				if strings.Contains(err.Error(), strings.TrimSpace(v)) {
+					t.Errorf("error must not contain a key value: %v", err)
+				}
+			}
+			if strings.Contains(err.Error(), val) {
+				t.Errorf("error must not contain a key value: %v", err)
+			}
+		})
+	}
+}
+
+// What stays accepted: distinct keys, disabled (empty) keys, the same
+// credential on several endpoints, and one agent id with two keys (that can
+// be a deliberate key rotation).
+func TestValidateEnv_KeysUnique_Accepted(t *testing.T) {
+	t.Setenv("TEST_ADMIN_KEY", "admin-value")
+	t.Setenv("TEST_KEY_A", "agent-value-a")
+	t.Setenv("TEST_KEY_B", "agent-value-b")
+	t.Setenv("TEST_KEY_EMPTY_1", "")
+	t.Setenv("TEST_KEY_EMPTY_2", "")
+	t.Setenv("TEST_CC_KEY", "conclave-value")
+	t.Setenv("TEST_CRED", "upstream-value")
+
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+
+	distinct := &Config{
+		Server:    ServerConfig{AdminKeyEnv: "TEST_ADMIN_KEY"},
+		Agents:    []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_A"}, {ID: "agent-b", KeyEnv: "TEST_KEY_B"}},
+		Conclaves: map[string]ConclaveConfig{"my-cc": {KeyEnv: "TEST_CC_KEY"}},
+		Endpoints: map[string]Endpoint{
+			"one": {Auth: AuthConfig{Type: "bearer", CredentialEnv: "TEST_CRED"}},
+			"two": {Auth: AuthConfig{Type: "bearer", CredentialEnv: "TEST_CRED"}},
+		},
+	}
+	if err := distinct.ValidateEnv(); err != nil {
+		t.Errorf("distinct keys refused: %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("distinct keys must load with no new output, got %q", buf.String())
+	}
+
+	rotation := &Config{Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_A"}, {ID: "agent-a", KeyEnv: "TEST_KEY_B"}}}
+	if err := rotation.ValidateEnv(); err != nil {
+		t.Errorf("one agent id with two different keys refused: %v", err)
+	}
+
+	empty := &Config{Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_KEY_EMPTY_1"}, {ID: "agent-b", KeyEnv: "TEST_KEY_EMPTY_2"}}}
+	if err := empty.ValidateEnv(); err != nil {
+		t.Errorf("empty keys are disabled and never compared: %v", err)
 	}
 }
 

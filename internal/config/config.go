@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -813,7 +814,7 @@ func (c *Config) ValidateEnv() error {
 		}
 	}
 
-	return c.validateApprovalsKeys()
+	return c.validateKeysUnique()
 }
 
 // keyValueMalformed reports whether a key has leading or trailing whitespace
@@ -833,67 +834,90 @@ func normalizeSecret(val string) string {
 	return strings.TrimSpace(val)
 }
 
-// validateApprovalsKeys refuses a scoped approvals key that has the same value
-// as another secret Wardgate holds: the other scoped key, the admin key, an
-// agent key, a conclave key, the JWT secret, the seal key, an upstream
-// credential or a notification webhook header. Otherwise whoever holds that
-// secret would silently get the rights of the scoped key, or the holder of
-// the scoped key would get the power of the secret (for example minting agent
-// JWTs). Empty keys are disabled and never compared.
-func (c *Config) validateApprovalsKeys() error {
+// validateKeysUnique refuses two keys that authenticate a caller and have the
+// same value. Those keys are the scoped approvals keys, the admin key, every
+// agent key and every conclave key. With equal keys one caller would silently
+// be taken for another: an agent for another agent, or an agent for the admin.
+//
+// It also refuses such a key that equals another secret Wardgate holds: the
+// JWT secret, the seal key, an upstream credential or a notification webhook
+// header. Otherwise whoever holds that secret would get the rights of the
+// key, or the holder of the key would get the power of the secret (for
+// example minting agent JWTs, or using an upstream credential directly).
+//
+// Values are compared the way they arrive in an HTTP header: without
+// surrounding whitespace. Empty keys are disabled and never compared.
+func (c *Config) validateKeysUnique() error {
 	type namedKey struct {
-		desc string
-		val  string
-		fold bool // compare case-insensitively (hex keys)
+		desc   string // how error messages name the key; never the value
+		prefix string // "server: " for server settings
+		kind   string // "agent" or "conclave", for keys that have an id
+		id     string
+		env    string
+		val    string
+		fold   bool // compare case-insensitively (hex keys)
 	}
-	scoped := []namedKey{}
+
+	// Keys that authenticate a caller. The order decides which side an error
+	// message names first.
+	keys := []namedKey{}
 	for _, sk := range []struct{ field, env string }{
 		{"approvals_read_key_env", c.Server.ApprovalsReadKeyEnv},
 		{"approvals_decide_key_env", c.Server.ApprovalsDecideKeyEnv},
+		{"admin_key_env", c.Server.AdminKeyEnv},
 	} {
-		if sk.env == "" {
-			continue
+		if sk.env != "" {
+			keys = append(keys, namedKey{desc: fmt.Sprintf("%s (%s)", sk.field, sk.env), prefix: "server: ", env: sk.env, val: os.Getenv(sk.env)})
 		}
-		if val := os.Getenv(sk.env); val != "" {
-			scoped = append(scoped, namedKey{fmt.Sprintf("%s (%s)", sk.field, sk.env), val, false})
-		}
-	}
-	if len(scoped) == 0 {
-		return nil
-	}
-
-	others := []namedKey{}
-	if c.Server.AdminKeyEnv != "" {
-		others = append(others, namedKey{fmt.Sprintf("admin_key_env (%s)", c.Server.AdminKeyEnv), os.Getenv(c.Server.AdminKeyEnv), false})
 	}
 	for _, agent := range c.Agents {
 		if agent.KeyEnv != "" {
-			others = append(others, namedKey{fmt.Sprintf("agent %q (%s)", agent.ID, agent.KeyEnv), os.Getenv(agent.KeyEnv), false})
+			keys = append(keys, namedKey{desc: fmt.Sprintf("agent %q (%s)", agent.ID, agent.KeyEnv), kind: "agent", id: agent.ID, env: agent.KeyEnv, val: os.Getenv(agent.KeyEnv)})
 		}
 	}
-	for name, cc := range c.Conclaves {
-		if cc.KeyEnv != "" {
-			others = append(others, namedKey{fmt.Sprintf("conclave %q (%s)", name, cc.KeyEnv), os.Getenv(cc.KeyEnv), false})
+	conclaveNames := make([]string, 0, len(c.Conclaves))
+	for name := range c.Conclaves {
+		conclaveNames = append(conclaveNames, name)
+	}
+	sort.Strings(conclaveNames)
+	for _, name := range conclaveNames {
+		if env := c.Conclaves[name].KeyEnv; env != "" {
+			keys = append(keys, namedKey{desc: fmt.Sprintf("conclave %q (%s)", name, env), kind: "conclave", id: name, env: env, val: os.Getenv(env)})
 		}
 	}
+
+	// Other secrets. They are compared with every key above, not with each
+	// other: one upstream credential on several endpoints is fine.
+	others := []namedKey{}
 	if jwt := c.Server.JWT; jwt != nil {
 		if jwt.Secret != "" {
-			others = append(others, namedKey{"server.jwt.secret", jwt.Secret, false})
+			others = append(others, namedKey{desc: "server.jwt.secret", val: jwt.Secret})
 		}
 		if jwt.SecretEnv != "" {
-			others = append(others, namedKey{fmt.Sprintf("server.jwt.secret_env (%s)", jwt.SecretEnv), os.Getenv(jwt.SecretEnv), false})
+			others = append(others, namedKey{desc: fmt.Sprintf("server.jwt.secret_env (%s)", jwt.SecretEnv), val: os.Getenv(jwt.SecretEnv)})
 		}
 	}
 	if seal := c.Server.Seal; seal != nil && seal.KeyEnv != "" {
-		others = append(others, namedKey{fmt.Sprintf("server.seal.key_env (%s)", seal.KeyEnv), os.Getenv(seal.KeyEnv), true})
+		others = append(others, namedKey{desc: fmt.Sprintf("server.seal.key_env (%s)", seal.KeyEnv), val: os.Getenv(seal.KeyEnv), fold: true})
 	}
-	for name, ep := range c.Endpoints {
-		if ep.Auth.CredentialEnv != "" {
-			others = append(others, namedKey{fmt.Sprintf("endpoint %q credential_env (%s)", name, ep.Auth.CredentialEnv), os.Getenv(ep.Auth.CredentialEnv), false})
+	endpointNames := make([]string, 0, len(c.Endpoints))
+	for name := range c.Endpoints {
+		endpointNames = append(endpointNames, name)
+	}
+	sort.Strings(endpointNames)
+	for _, name := range endpointNames {
+		if env := c.Endpoints[name].Auth.CredentialEnv; env != "" {
+			others = append(others, namedKey{desc: fmt.Sprintf("endpoint %q credential_env (%s)", name, env), val: os.Getenv(env)})
 		}
 	}
 	if wh := c.Notify.Webhook; wh != nil {
-		for header, val := range wh.Headers {
+		headerNames := make([]string, 0, len(wh.Headers))
+		for header := range wh.Headers {
+			headerNames = append(headerNames, header)
+		}
+		sort.Strings(headerNames)
+		for _, header := range headerNames {
+			val := wh.Headers[header]
 			desc := fmt.Sprintf("notify.webhook.headers %q", header)
 			others = append(others, namedKey{desc: desc, val: val})
 			// Also the value after a scheme word, as in "Bearer <token>".
@@ -903,16 +927,24 @@ func (c *Config) validateApprovalsKeys() error {
 		}
 	}
 
-	for i, sk := range scoped {
-		candidates := append(append([]namedKey{}, scoped[i+1:]...), others...)
+	for i, k := range keys {
+		a := normalizeSecret(k.val)
+		if a == "" {
+			continue
+		}
+		candidates := append(append([]namedKey{}, keys[i+1:]...), others...)
 		for _, other := range candidates {
-			a, b := normalizeSecret(sk.val), normalizeSecret(other.val)
+			b := normalizeSecret(other.val)
 			if b == "" {
 				continue
 			}
-			if a == b || (other.fold && strings.EqualFold(a, b)) {
-				return fmt.Errorf("server: %s has the same value as %s; each key must be unique", sk.desc, other.desc)
+			if a != b && !(other.fold && strings.EqualFold(a, b)) {
+				continue
 			}
+			if k.kind != "" && k.kind == other.kind && k.env == other.env {
+				return fmt.Errorf("%ss %q and %q both use %s; each %s needs its own key", k.kind, k.id, other.id, k.env, k.kind)
+			}
+			return fmt.Errorf("%s%s has the same value as %s; each key must be unique", k.prefix, k.desc, other.desc)
 		}
 	}
 	return nil
