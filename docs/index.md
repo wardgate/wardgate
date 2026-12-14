@@ -68,7 +68,7 @@ conclaves:
 
 ## Admin UI & CLI
 
-Wardgate includes a web dashboard (`/ui/`) and CLI for managing approval requests. Configure `admin_key_env` in your server settings to enable. See the [README](../README.md) for an overview.
+Wardgate includes a web dashboard (`/ui/`) and CLI for managing approval requests. Configure `admin_key_env` in your server settings to enable. For systems that only need to show or decide pending approvals, use a [scoped approval key](config.md#scoped-approval-keys) instead of the admin key. See the [README](../README.md) for an overview.
 
 The dashboard includes:
 

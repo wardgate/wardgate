@@ -264,6 +264,8 @@ Server configuration.
 | `listen` | string | `:8080` | Address and port to listen on |
 | `base_url` | string | | Base URL for links in notifications |
 | `admin_key_env` | string | | Env var for admin key (enables Web UI at `/ui/` and CLI) |
+| `approvals_read_key_env` | string | | Env var for a key that may only list and view pending approvals (see [Scoped Approval Keys](#scoped-approval-keys)) |
+| `approvals_decide_key_env` | string | | Env var for a key that may also approve or deny single pending approvals (see [Scoped Approval Keys](#scoped-approval-keys)) |
 | `logging.max_entries` | int | `1000` | Max log entries to keep in memory for dashboard |
 | `logging.store_bodies` | bool | `false` | Store request bodies in logs (privacy consideration) |
 | `seal.key_env` | string | | Env var holding 32-byte hex AES-256 key for [sealed credentials](sealed-credentials.md) |
@@ -293,6 +295,40 @@ When `admin_key_env` is set and the corresponding environment variable contains 
 - **CLI commands** - `wardgate approvals list|approve|deny|view|history|monitor`
 
 The admin key authenticates both the Web UI (via localStorage + Authorization header) and CLI commands.
+
+#### Scoped Approval Keys
+
+The admin key can do everything: approve and deny requests, create and revoke grants, and read the request logs. A system that only needs to show pending approvals, or to approve and deny single requests, should not hold it. For those cases you can configure keys with a narrower scope for the admin API:
+
+| Setting | Scope | Can | Cannot |
+|---------|-------|-----|--------|
+| `approvals_read_key_env` | read | List pending approvals (`GET /ui/api/approvals`) and view one pending approval (`GET /ui/api/approvals/{id}`) | View a request after it was decided or expired (404), everything else |
+| `approvals_decide_key_env` | decide | What read can, plus approve (`POST /ui/api/approvals/{id}/approve`) and deny (`POST /ui/api/approvals/{id}/deny`) one pending approval | Create grants (approving with `?grant=` is refused), see what happened to a request that is no longer pending (every such request answers `404`, like an unknown ID), list, add or revoke grants, view history or logs, use the Web UI |
+
+```yaml
+server:
+  approvals_read_key_env: WARDGATE_APPROVALS_READ_KEY
+  approvals_decide_key_env: WARDGATE_APPROVALS_DECIDE_KEY
+```
+
+```bash
+curl -H "Authorization: Bearer $WARDGATE_APPROVALS_READ_KEY" \
+  http://localhost:8080/ui/api/approvals
+```
+
+Notes:
+
+- Both settings are optional and independent. Configure only the scope you need.
+- Like the admin key, the keys come from environment variables (or the `.env` file), never from the config file.
+- Scoped keys work without `admin_key_env`. The Web UI at `/ui/` still needs the admin key and stays disabled without it.
+- A scoped key on a route it may not use gets `403 Forbidden`. An unknown or missing key gets `401 Unauthorized`, as before.
+- The history view is not part of either scope: it shows past decisions for all agents, which a system that only shows or decides pending requests does not need.
+- Each key must be unique. Wardgate refuses to start if a scoped key has the same value as the other scoped key, the admin key, an agent key, a conclave key, the JWT secret (`server.jwt`), the seal key (`server.seal.key_env`, compared ignoring letter case), an upstream credential (`credential_env`) or a value in `notify.webhook.headers` (also the part after a scheme word, as in `Bearer <token>`). Values are compared without surrounding whitespace, the way they arrive in an HTTP header.
+- A scoped key with leading or trailing whitespace or a control character (for example a newline left over from a key file) is refused at startup: HTTP strips that whitespace, so the key could never be sent as configured. For the admin key this is a warning only, so existing setups keep working.
+- Every approve and deny is logged with the scope of the key it came through, for example `Approval 9e1d0d702f1ab5bb approved via decide key (agent "my-agent", endpoint "todoist-api", POST "/tasks")`. The key itself is never logged.
+- When a scoped key is set, the name `ui` is reserved: Wardgate refuses to start if an endpoint is named `ui`, because `/ui/` belongs to the approvals API. (With only the admin key, an endpoint named `ui` is shadowed by the Web UI, as before.)
+- Approval requests only reach the API when a notification channel (`notify.webhook` or `notify.slack`) is configured. Without one, an `ask` rule on an HTTP endpoint answers `503` and the pending list stays empty. The SMTP, SSH and exec adapters behave the same way. Conclave commands do reach the API without `notify`. This applies to the admin key as well.
+- An environment variable that is set but empty disables that key, with a warning at startup.
 
 #### Listen Address Examples
 
@@ -584,7 +620,7 @@ Webhook payload:
 }
 ```
 
-Note: Webhooks are notification-only. Approvals must be done through the Web UI (requires admin key authentication) or CLI.
+Note: Webhooks are notification-only. Approvals must be done through the Web UI (requires admin key authentication), the CLI, or the admin API with the admin key or a [decide key](#scoped-approval-keys).
 
 ### notify.slack
 

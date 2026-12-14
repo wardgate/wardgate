@@ -344,32 +344,53 @@ func main() {
 	// Create root mux
 	rootMux := http.NewServeMux()
 
-	// Register admin UI if admin key is configured
+	// Register admin UI and API if the admin key or a scoped approvals key is
+	// configured. Scoped keys only reach their API routes; the web UI needs
+	// the admin key.
+	adminKey := ""
 	if cfg.Server.AdminKeyEnv != "" {
-		adminKey := os.Getenv(cfg.Server.AdminKeyEnv)
-		if adminKey != "" {
-			if approvalMgr == nil {
-				// Create approval manager even without notifiers for admin UI
-				timeout := 5 * time.Minute
-				if cfg.Notify.Timeout != "" {
-					if d, err := time.ParseDuration(cfg.Notify.Timeout); err == nil {
-						timeout = d
-					}
-				}
-				baseURL := cfg.Server.BaseURL
-				if baseURL == "" {
-					baseURL = "http://localhost" + cfg.Server.Listen
-				}
-				approvalMgr = approval.NewManager(baseURL, timeout)
-			}
-			adminHandler := approval.NewAdminHandler(approvalMgr, adminKey)
-			adminHandler.SetLogStore(logStore)
-			adminHandler.SetGrantStore(grantStore)
-			uiHandler := approval.NewUIHandler(adminHandler)
-			rootMux.Handle("/ui/", uiHandler)
-			log.Printf("Admin UI enabled at /ui/")
-		} else {
+		adminKey = os.Getenv(cfg.Server.AdminKeyEnv)
+		if adminKey == "" {
 			log.Printf("Warning: admin_key_env %s is set but empty, admin UI disabled", cfg.Server.AdminKeyEnv)
+		}
+	}
+	readKey, decideKey := "", ""
+	if cfg.Server.ApprovalsReadKeyEnv != "" {
+		readKey = os.Getenv(cfg.Server.ApprovalsReadKeyEnv)
+	}
+	if cfg.Server.ApprovalsDecideKeyEnv != "" {
+		decideKey = os.Getenv(cfg.Server.ApprovalsDecideKeyEnv)
+	}
+	if adminKey != "" || readKey != "" || decideKey != "" {
+		if approvalMgr == nil {
+			// Create approval manager even without notifiers for admin UI
+			timeout := 5 * time.Minute
+			if cfg.Notify.Timeout != "" {
+				if d, err := time.ParseDuration(cfg.Notify.Timeout); err == nil {
+					timeout = d
+				}
+			}
+			baseURL := cfg.Server.BaseURL
+			if baseURL == "" {
+				baseURL = "http://localhost" + cfg.Server.Listen
+			}
+			approvalMgr = approval.NewManager(baseURL, timeout)
+		}
+		adminHandler := approval.NewAdminHandler(approvalMgr, adminKey)
+		adminHandler.SetReadKey(readKey)
+		adminHandler.SetDecideKey(decideKey)
+		adminHandler.SetLogStore(logStore)
+		adminHandler.SetGrantStore(grantStore)
+		uiHandler := approval.NewUIHandler(adminHandler)
+		rootMux.Handle("/ui/", uiHandler)
+		if adminKey != "" {
+			log.Printf("Admin UI enabled at /ui/")
+		}
+		if readKey != "" {
+			log.Printf("Approvals read key enabled for /ui/api/approvals")
+		}
+		if decideKey != "" {
+			log.Printf("Approvals decide key enabled for /ui/api/approvals")
 		}
 	}
 

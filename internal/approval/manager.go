@@ -229,6 +229,38 @@ func (m *Manager) addToHistory(req *Request) {
 	}
 }
 
+// isPending reports whether a request is still waiting for a decision
+// (must be called with the lock held).
+func isPending(req *Request) bool {
+	return req.Status == Pending && time.Now().Before(req.ExpiresAt)
+}
+
+// view returns the view of one request, taken under one lock so the status
+// cannot change while it is copied. With pendingOnly, a request that is no
+// longer pending is reported as not found.
+func (m *Manager) view(id string, pendingOnly bool) (RequestView, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	req, ok := m.requests[id]
+	if !ok || (pendingOnly && !isPending(req)) {
+		return RequestView{}, false
+	}
+	return toView(req), true
+}
+
+// pendingViews returns the views of all pending requests, taken under one lock.
+func (m *Manager) pendingViews() []RequestView {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	views := []RequestView{}
+	for _, req := range m.requests {
+		if isPending(req) {
+			views = append(views, toView(req))
+		}
+	}
+	return views
+}
+
 // List returns all pending approval requests.
 func (m *Manager) List() []*Request {
 	m.mu.RLock()

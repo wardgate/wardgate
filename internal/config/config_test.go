@@ -1,6 +1,9 @@
 package config
 
 import (
+	"bytes"
+	"fmt"
+	"log"
 	"os"
 	"strings"
 	"testing"
@@ -1951,5 +1954,399 @@ endpoints:
 	}
 	if ep.Filter.SSEMode != "passthrough" {
 		t.Errorf("expected sse_mode 'passthrough', got %s", ep.Filter.SSEMode)
+	}
+}
+
+// Scoped approval keys (approvals_read_key_env, approvals_decide_key_env)
+
+func TestValidateEnv_ApprovalsKeyEnvMissing(t *testing.T) {
+	os.Unsetenv("WARDGATE_NONEXISTENT_READ_KEY")
+	os.Unsetenv("WARDGATE_NONEXISTENT_DECIDE_KEY")
+	for _, cfg := range []*Config{
+		{Server: ServerConfig{ApprovalsReadKeyEnv: "WARDGATE_NONEXISTENT_READ_KEY"}},
+		{Server: ServerConfig{ApprovalsDecideKeyEnv: "WARDGATE_NONEXISTENT_DECIDE_KEY"}},
+	} {
+		err := cfg.ValidateEnv()
+		if err == nil {
+			t.Fatal("expected error for missing scoped key env var")
+		}
+		if !strings.Contains(err.Error(), "WARDGATE_NONEXISTENT_") {
+			t.Errorf("error should mention env var name: %v", err)
+		}
+	}
+}
+
+func TestValidateEnv_ApprovalsKeysDistinct(t *testing.T) {
+	t.Setenv("TEST_ADMIN_KEY", "admin-secret")
+	t.Setenv("TEST_READ_KEY", "read-secret")
+	t.Setenv("TEST_DECIDE_KEY", "decide-secret")
+	t.Setenv("TEST_AGENT_KEY", "agent-secret")
+	cfg := &Config{
+		Server: ServerConfig{
+			AdminKeyEnv:           "TEST_ADMIN_KEY",
+			ApprovalsReadKeyEnv:   "TEST_READ_KEY",
+			ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY",
+		},
+		Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_AGENT_KEY"}},
+	}
+	if err := cfg.ValidateEnv(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateEnv_ApprovalsKeysEmptyAreDisabled(t *testing.T) {
+	t.Setenv("TEST_READ_KEY", "")
+	t.Setenv("TEST_DECIDE_KEY", "")
+	t.Setenv("TEST_AGENT_KEY", "")
+	cfg := &Config{
+		Server: ServerConfig{
+			ApprovalsReadKeyEnv:   "TEST_READ_KEY",
+			ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY",
+		},
+		Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_AGENT_KEY"}},
+	}
+	if err := cfg.ValidateEnv(); err != nil {
+		t.Fatalf("empty scoped keys are disabled, not an error: %v", err)
+	}
+}
+
+func TestValidateEnv_ApprovalsKeyReuseRefused(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		cfg     Config
+		mention []string
+	}{
+		{
+			name: "read equals decide",
+			env:  map[string]string{"TEST_READ_KEY": "k3y-v4lue-zq", "TEST_DECIDE_KEY": "k3y-v4lue-zq"},
+			cfg: Config{Server: ServerConfig{
+				ApprovalsReadKeyEnv: "TEST_READ_KEY", ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY",
+			}},
+			mention: []string{"TEST_READ_KEY", "TEST_DECIDE_KEY"},
+		},
+		{
+			name: "read and decide share one env var",
+			env:  map[string]string{"TEST_SHARED_KEY": "k3y-v4lue-zq"},
+			cfg: Config{Server: ServerConfig{
+				ApprovalsReadKeyEnv: "TEST_SHARED_KEY", ApprovalsDecideKeyEnv: "TEST_SHARED_KEY",
+			}},
+			mention: []string{"TEST_SHARED_KEY"},
+		},
+		{
+			name: "read equals admin",
+			env:  map[string]string{"TEST_ADMIN_KEY": "k3y-v4lue-zq", "TEST_READ_KEY": "k3y-v4lue-zq"},
+			cfg: Config{Server: ServerConfig{
+				AdminKeyEnv: "TEST_ADMIN_KEY", ApprovalsReadKeyEnv: "TEST_READ_KEY",
+			}},
+			mention: []string{"TEST_ADMIN_KEY", "TEST_READ_KEY"},
+		},
+		{
+			name: "decide equals admin",
+			env:  map[string]string{"TEST_ADMIN_KEY": "k3y-v4lue-zq", "TEST_DECIDE_KEY": "k3y-v4lue-zq"},
+			cfg: Config{Server: ServerConfig{
+				AdminKeyEnv: "TEST_ADMIN_KEY", ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY",
+			}},
+			mention: []string{"TEST_ADMIN_KEY", "TEST_DECIDE_KEY"},
+		},
+		{
+			name: "read equals agent key",
+			env:  map[string]string{"TEST_READ_KEY": "k3y-v4lue-zq", "TEST_AGENT_KEY": "k3y-v4lue-zq"},
+			cfg: Config{
+				Server: ServerConfig{ApprovalsReadKeyEnv: "TEST_READ_KEY"},
+				Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_AGENT_KEY"}},
+			},
+			mention: []string{"TEST_READ_KEY", "agent-a"},
+		},
+		{
+			name: "decide equals agent key",
+			env:  map[string]string{"TEST_DECIDE_KEY": "k3y-v4lue-zq", "TEST_AGENT_KEY": "k3y-v4lue-zq"},
+			cfg: Config{
+				Server: ServerConfig{ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY"},
+				Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_AGENT_KEY"}},
+			},
+			mention: []string{"TEST_DECIDE_KEY", "agent-a"},
+		},
+		{
+			name: "decide equals JWT secret_env",
+			env:  map[string]string{"TEST_DECIDE_KEY": "k3y-v4lue-zq", "TEST_JWT_SECRET": "k3y-v4lue-zq"},
+			cfg: Config{Server: ServerConfig{
+				ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY",
+				JWT:                   &JWTConfig{SecretEnv: "TEST_JWT_SECRET"},
+			}},
+			mention: []string{"TEST_DECIDE_KEY", "server.jwt", "TEST_JWT_SECRET"},
+		},
+		{
+			name: "read equals inline JWT secret",
+			env:  map[string]string{"TEST_READ_KEY": "k3y-v4lue-zq"},
+			cfg: Config{Server: ServerConfig{
+				ApprovalsReadKeyEnv: "TEST_READ_KEY",
+				JWT:                 &JWTConfig{Secret: "k3y-v4lue-zq"},
+			}},
+			mention: []string{"TEST_READ_KEY", "server.jwt.secret"},
+		},
+		{
+			name: "decide equals seal key",
+			env:  map[string]string{"TEST_DECIDE_KEY": "k3y-v4lue-zq", "TEST_SEAL_KEY": "k3y-v4lue-zq"},
+			cfg: Config{Server: ServerConfig{
+				ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY",
+				Seal:                  &SealConfig{KeyEnv: "TEST_SEAL_KEY"},
+			}},
+			mention: []string{"TEST_DECIDE_KEY", "server.seal.key_env", "TEST_SEAL_KEY"},
+		},
+		{
+			name: "read equals upstream credential",
+			env:  map[string]string{"TEST_READ_KEY": "k3y-v4lue-zq", "TEST_CRED": "k3y-v4lue-zq"},
+			cfg: Config{
+				Server: ServerConfig{ApprovalsReadKeyEnv: "TEST_READ_KEY"},
+				Endpoints: map[string]Endpoint{
+					"todo": {Auth: AuthConfig{Type: "bearer", CredentialEnv: "TEST_CRED"}},
+				},
+			},
+			mention: []string{"TEST_READ_KEY", `endpoint "todo"`, "TEST_CRED"},
+		},
+		{
+			name: "decide equals webhook header value",
+			env:  map[string]string{"TEST_DECIDE_KEY": "k3y-v4lue-zq"},
+			cfg: Config{
+				Server: ServerConfig{ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY"},
+				Notify: NotifyConfig{Webhook: &WebhookNotifyConfig{
+					URL:     "http://localhost/hook",
+					Headers: map[string]string{"Authorization": "k3y-v4lue-zq"},
+				}},
+			},
+			mention: []string{"TEST_DECIDE_KEY", "notify.webhook.headers", "Authorization"},
+		},
+		{
+			name: "read equals agent key with trailing whitespace",
+			env:  map[string]string{"TEST_READ_KEY": "k3y-v4lue-zq", "TEST_AGENT_KEY": "k3y-v4lue-zq \t"},
+			cfg: Config{
+				Server: ServerConfig{ApprovalsReadKeyEnv: "TEST_READ_KEY"},
+				Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_AGENT_KEY"}},
+			},
+			mention: []string{"TEST_READ_KEY", "agent-a"},
+		},
+		{
+			name: "decide equals admin key with trailing newline",
+			env:  map[string]string{"TEST_DECIDE_KEY": "k3y-v4lue-zq", "TEST_ADMIN_KEY": "k3y-v4lue-zq\n"},
+			cfg: Config{Server: ServerConfig{
+				AdminKeyEnv: "TEST_ADMIN_KEY", ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY",
+			}},
+			mention: []string{"TEST_DECIDE_KEY", "TEST_ADMIN_KEY"},
+		},
+		{
+			name: "decide equals webhook header with scheme",
+			env:  map[string]string{"TEST_DECIDE_KEY": "k3y-v4lue-zq"},
+			cfg: Config{
+				Server: ServerConfig{ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY"},
+				Notify: NotifyConfig{Webhook: &WebhookNotifyConfig{
+					URL:     "http://localhost/hook",
+					Headers: map[string]string{"Authorization": "Bearer k3y-v4lue-zq"},
+				}},
+			},
+			mention: []string{"TEST_DECIDE_KEY", "notify.webhook.headers"},
+		},
+		{
+			name: "decide equals webhook header with surrounding whitespace",
+			env:  map[string]string{"TEST_DECIDE_KEY": "k3y-v4lue-zq"},
+			cfg: Config{
+				Server: ServerConfig{ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY"},
+				Notify: NotifyConfig{Webhook: &WebhookNotifyConfig{
+					URL:     "http://localhost/hook",
+					Headers: map[string]string{"X-Api-Key": " k3y-v4lue-zq"},
+				}},
+			},
+			mention: []string{"TEST_DECIDE_KEY", "notify.webhook.headers"},
+		},
+		{
+			name: "decide equals conclave key",
+			env:  map[string]string{"TEST_DECIDE_KEY": "k3y-v4lue-zq", "TEST_CC_KEY": "k3y-v4lue-zq"},
+			cfg: Config{
+				Server:    ServerConfig{ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY"},
+				Conclaves: map[string]ConclaveConfig{"my-cc": {KeyEnv: "TEST_CC_KEY"}},
+			},
+			mention: []string{"TEST_DECIDE_KEY", "my-cc"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			err := tt.cfg.ValidateEnv()
+			if err == nil {
+				t.Fatal("expected error for reused key")
+			}
+			for _, want := range tt.mention {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error should mention %q: %v", want, err)
+				}
+			}
+			if strings.Contains(err.Error(), "k3y-v4lue-zq") {
+				t.Errorf("error must not contain the key value: %v", err)
+			}
+		})
+	}
+}
+
+// Existing configurations keep working: the new checks only involve the
+// scoped keys, so an admin key equal to an agent key is not newly refused.
+func TestValidateEnv_AdminKeyReuseUnchanged(t *testing.T) {
+	t.Setenv("TEST_ADMIN_KEY", "same")
+	t.Setenv("TEST_AGENT_KEY", "same")
+	cfg := &Config{
+		Server: ServerConfig{AdminKeyEnv: "TEST_ADMIN_KEY"},
+		Agents: []AgentConfig{{ID: "agent-a", KeyEnv: "TEST_AGENT_KEY"}},
+	}
+	if err := cfg.ValidateEnv(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadConfig_ApprovalsKeyEnv(t *testing.T) {
+	yaml := `
+server:
+  listen: ":8080"
+  approvals_read_key_env: WARDGATE_APPROVALS_READ_KEY
+  approvals_decide_key_env: WARDGATE_APPROVALS_DECIDE_KEY
+endpoints:
+  test:
+    upstream: https://api.example.com
+    auth:
+      type: bearer
+      credential_env: TEST_KEY
+    rules:
+      - match: { method: GET }
+        action: allow
+`
+	cfg, err := LoadFromReader(strings.NewReader(yaml))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Server.ApprovalsReadKeyEnv != "WARDGATE_APPROVALS_READ_KEY" {
+		t.Errorf("approvals_read_key_env not parsed: %q", cfg.Server.ApprovalsReadKeyEnv)
+	}
+	if cfg.Server.ApprovalsDecideKeyEnv != "WARDGATE_APPROVALS_DECIDE_KEY" {
+		t.Errorf("approvals_decide_key_env not parsed: %q", cfg.Server.ApprovalsDecideKeyEnv)
+	}
+}
+
+// With a scoped key configured, /ui/ is always taken by the approvals API, so
+// an endpoint named "ui" would be unreachable. Such a config is refused.
+func TestLoadConfig_EndpointNamedUIWithScopedKey(t *testing.T) {
+	base := `
+server:
+  listen: ":8080"
+%s
+endpoints:
+  ui:
+    upstream: https://api.example.com
+    auth:
+      type: bearer
+      credential_env: TEST_KEY
+    rules:
+      - match: { method: GET }
+        action: allow
+`
+	for _, setting := range []string{
+		"  approvals_read_key_env: WARDGATE_APPROVALS_READ_KEY",
+		"  approvals_decide_key_env: WARDGATE_APPROVALS_DECIDE_KEY",
+	} {
+		_, err := LoadFromReader(strings.NewReader(fmt.Sprintf(base, setting)))
+		if err == nil {
+			t.Fatalf("expected error for endpoint named ui with %q", setting)
+		}
+		if !strings.Contains(err.Error(), `"ui"`) {
+			t.Errorf("error should name the endpoint: %v", err)
+		}
+	}
+
+	// Unchanged: without scoped keys an endpoint named ui still loads, with or
+	// without the admin key.
+	for _, setting := range []string{"", "  admin_key_env: WARDGATE_ADMIN_KEY"} {
+		if _, err := LoadFromReader(strings.NewReader(fmt.Sprintf(base, setting))); err != nil {
+			t.Errorf("unexpected error with %q: %v", setting, err)
+		}
+	}
+}
+
+// The seal key is hex and decoded case-insensitively, so the same key in
+// another letter case is the same secret.
+func TestValidateEnv_ApprovalsKeyEqualsSealKeyOtherCase(t *testing.T) {
+	t.Setenv("TEST_DECIDE_KEY", "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+	t.Setenv("TEST_SEAL_KEY", "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789")
+	cfg := &Config{Server: ServerConfig{
+		ApprovalsDecideKeyEnv: "TEST_DECIDE_KEY",
+		Seal:                  &SealConfig{KeyEnv: "TEST_SEAL_KEY"},
+	}}
+	err := cfg.ValidateEnv()
+	if err == nil {
+		t.Fatal("expected error for decide key equal to seal key in another case")
+	}
+	if !strings.Contains(err.Error(), "server.seal.key_env") {
+		t.Errorf("error should mention the seal key: %v", err)
+	}
+}
+
+// A scoped key with leading or trailing whitespace or a control character can
+// never be presented intact (HTTP strips surrounding whitespace from header
+// values), so it is always a mistake, often a newline from a key file. It is
+// refused at startup, without printing the value.
+func TestValidateEnv_ApprovalsKeyMalformedRefused(t *testing.T) {
+	values := map[string]string{
+		"trailing space":   "zq9malformed ",
+		"leading space":    " zq9malformed",
+		"trailing tab":     "zq9malformed\t",
+		"trailing newline": "zq9malformed\n",
+		"trailing CRLF":    "zq9malformed\r\n",
+		"inner SOH":        "zq9\x01malformed",
+		"inner escape":     "zq9\x1bmalformed",
+		"inner tab":        "zq9\tmalformed",
+		"DEL":              "zq9malformed\x7f",
+	}
+	for name, val := range values {
+		for _, field := range []string{"approvals_read_key_env", "approvals_decide_key_env"} {
+			t.Run(name+"/"+field, func(t *testing.T) {
+				t.Setenv("TEST_SCOPED_KEY", val)
+				cfg := &Config{}
+				if field == "approvals_read_key_env" {
+					cfg.Server.ApprovalsReadKeyEnv = "TEST_SCOPED_KEY"
+				} else {
+					cfg.Server.ApprovalsDecideKeyEnv = "TEST_SCOPED_KEY"
+				}
+				err := cfg.ValidateEnv()
+				if err == nil {
+					t.Fatal("expected error for malformed scoped key")
+				}
+				if !strings.Contains(err.Error(), field) || !strings.Contains(err.Error(), "TEST_SCOPED_KEY") {
+					t.Errorf("error should name the setting and env var: %v", err)
+				}
+				if strings.Contains(err.Error(), "zq9") {
+					t.Errorf("error must not contain the key value: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// The admin key keeps working as before when it has surrounding whitespace
+// (existing configs must not break), but Wardgate warns about it.
+func TestValidateEnv_AdminKeyWhitespaceWarns(t *testing.T) {
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+
+	t.Setenv("TEST_ADMIN_KEY", "zq9adminvalue\n")
+	cfg := &Config{Server: ServerConfig{AdminKeyEnv: "TEST_ADMIN_KEY"}}
+	if err := cfg.ValidateEnv(); err != nil {
+		t.Fatalf("admin key with whitespace must not be refused: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "Warning") || !strings.Contains(out, "TEST_ADMIN_KEY") {
+		t.Errorf("expected a warning naming the env var, got %q", out)
+	}
+	if strings.Contains(out, "zq9") {
+		t.Errorf("warning must not contain the key value: %q", out)
 	}
 }

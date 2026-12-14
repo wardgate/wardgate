@@ -49,6 +49,8 @@ wardgate grants revoke grant_a1b2c3d4
 
 ### Via Admin API
 
+The grants API needs the admin key. [Scoped approval keys](config.md#scoped-approval-keys) cannot list, add or revoke grants.
+
 ```bash
 # List grants
 curl -H "Authorization: Bearer $ADMIN_KEY" http://localhost:8080/ui/api/grants

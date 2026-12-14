@@ -24,6 +24,18 @@ func (h *UIHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Scoped keys may only use their API routes, not the web UI.
+	if scope := h.admin.keyScope(r); scope != ScopeNone && scope != ScopeAdmin {
+		http.Error(w, "forbidden: key not allowed for this route", http.StatusForbidden)
+		return
+	}
+
+	// The web UI needs the admin key; without one it is disabled.
+	if h.admin.adminKey == "" {
+		http.NotFound(w, r)
+		return
+	}
+
 	// Serve the dashboard HTML
 	if path == "/ui/" || path == "/ui" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

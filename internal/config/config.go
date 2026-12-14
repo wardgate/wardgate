@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -266,6 +267,10 @@ type ServerConfig struct {
 	Logging     LoggingConfig `yaml:"logging,omitempty"`       // Logging dashboard configuration
 	JWT         *JWTConfig    `yaml:"jwt,omitempty"`           // JWT agent authentication (optional)
 	Seal        *SealConfig   `yaml:"seal,omitempty"`          // Sealed credential decryption (optional)
+
+	// Scoped keys for the approvals API under /ui/api/ (optional).
+	ApprovalsReadKeyEnv   string `yaml:"approvals_read_key_env,omitempty"`   // Env var for a key that may only list and view pending approvals
+	ApprovalsDecideKeyEnv string `yaml:"approvals_decide_key_env,omitempty"` // Env var for a key that may also approve or deny single requests
 }
 
 // LoggingConfig holds logging dashboard settings.
@@ -589,6 +594,14 @@ func (c *Config) GetEndpointDescription(name string, ep Endpoint) string {
 }
 
 func (c *Config) validate() error {
+	// With a scoped approvals key, /ui/ is always served by the approvals API,
+	// so an endpoint named "ui" could never be reached.
+	if c.Server.ApprovalsReadKeyEnv != "" || c.Server.ApprovalsDecideKeyEnv != "" {
+		if _, exists := c.Endpoints["ui"]; exists {
+			return fmt.Errorf("endpoint %q: the name is reserved for the approvals API when approvals_read_key_env or approvals_decide_key_env is set; rename the endpoint", "ui")
+		}
+	}
+
 	// Valid actions for command templates (allow and ask only; deny makes no sense for a defined command)
 	validCommandActions := map[string]bool{
 		"allow": true,
@@ -757,6 +770,8 @@ func (c *Config) ValidateEnv() error {
 		}
 		if val == "" {
 			log.Printf("Warning: server: environment variable %s is set but empty", c.Server.AdminKeyEnv)
+		} else if keyValueMalformed(val) {
+			log.Printf("Warning: server: environment variable %s (admin_key_env) has leading or trailing whitespace or a control character; HTTP clients cannot send it intact", c.Server.AdminKeyEnv)
 		}
 	}
 
@@ -770,5 +785,125 @@ func (c *Config) ValidateEnv() error {
 		}
 	}
 
+	for _, sk := range []struct{ field, env string }{
+		{"approvals_read_key_env", c.Server.ApprovalsReadKeyEnv},
+		{"approvals_decide_key_env", c.Server.ApprovalsDecideKeyEnv},
+	} {
+		if sk.env == "" {
+			continue
+		}
+		val, ok := os.LookupEnv(sk.env)
+		if !ok {
+			return fmt.Errorf("server: environment variable %s not set (referenced by %s)", sk.env, sk.field)
+		}
+		if val == "" {
+			log.Printf("Warning: server: environment variable %s is set but empty, %s disabled", sk.env, sk.field)
+		} else if keyValueMalformed(val) {
+			return fmt.Errorf("server: environment variable %s (referenced by %s) has leading or trailing whitespace or a control character, for example a newline from a key file; remove it", sk.env, sk.field)
+		}
+	}
+
+	return c.validateApprovalsKeys()
+}
+
+// keyValueMalformed reports whether a key has leading or trailing whitespace
+// or contains a control character. HTTP strips surrounding whitespace from
+// header values, so such a key can never be presented as configured, and a
+// stripped copy could match another key.
+func keyValueMalformed(val string) bool {
+	if strings.TrimSpace(val) != val {
+		return true
+	}
+	return strings.IndexFunc(val, unicode.IsControl) >= 0
+}
+
+// normalizeSecret returns a secret the way it would arrive in an HTTP header:
+// without surrounding whitespace.
+func normalizeSecret(val string) string {
+	return strings.TrimSpace(val)
+}
+
+// validateApprovalsKeys refuses a scoped approvals key that has the same value
+// as another secret Wardgate holds: the other scoped key, the admin key, an
+// agent key, a conclave key, the JWT secret, the seal key, an upstream
+// credential or a notification webhook header. Otherwise whoever holds that
+// secret would silently get the rights of the scoped key, or the holder of
+// the scoped key would get the power of the secret (for example minting agent
+// JWTs). Empty keys are disabled and never compared.
+func (c *Config) validateApprovalsKeys() error {
+	type namedKey struct {
+		desc string
+		val  string
+		fold bool // compare case-insensitively (hex keys)
+	}
+	scoped := []namedKey{}
+	for _, sk := range []struct{ field, env string }{
+		{"approvals_read_key_env", c.Server.ApprovalsReadKeyEnv},
+		{"approvals_decide_key_env", c.Server.ApprovalsDecideKeyEnv},
+	} {
+		if sk.env == "" {
+			continue
+		}
+		if val := os.Getenv(sk.env); val != "" {
+			scoped = append(scoped, namedKey{fmt.Sprintf("%s (%s)", sk.field, sk.env), val, false})
+		}
+	}
+	if len(scoped) == 0 {
+		return nil
+	}
+
+	others := []namedKey{}
+	if c.Server.AdminKeyEnv != "" {
+		others = append(others, namedKey{fmt.Sprintf("admin_key_env (%s)", c.Server.AdminKeyEnv), os.Getenv(c.Server.AdminKeyEnv), false})
+	}
+	for _, agent := range c.Agents {
+		if agent.KeyEnv != "" {
+			others = append(others, namedKey{fmt.Sprintf("agent %q (%s)", agent.ID, agent.KeyEnv), os.Getenv(agent.KeyEnv), false})
+		}
+	}
+	for name, cc := range c.Conclaves {
+		if cc.KeyEnv != "" {
+			others = append(others, namedKey{fmt.Sprintf("conclave %q (%s)", name, cc.KeyEnv), os.Getenv(cc.KeyEnv), false})
+		}
+	}
+	if jwt := c.Server.JWT; jwt != nil {
+		if jwt.Secret != "" {
+			others = append(others, namedKey{"server.jwt.secret", jwt.Secret, false})
+		}
+		if jwt.SecretEnv != "" {
+			others = append(others, namedKey{fmt.Sprintf("server.jwt.secret_env (%s)", jwt.SecretEnv), os.Getenv(jwt.SecretEnv), false})
+		}
+	}
+	if seal := c.Server.Seal; seal != nil && seal.KeyEnv != "" {
+		others = append(others, namedKey{fmt.Sprintf("server.seal.key_env (%s)", seal.KeyEnv), os.Getenv(seal.KeyEnv), true})
+	}
+	for name, ep := range c.Endpoints {
+		if ep.Auth.CredentialEnv != "" {
+			others = append(others, namedKey{fmt.Sprintf("endpoint %q credential_env (%s)", name, ep.Auth.CredentialEnv), os.Getenv(ep.Auth.CredentialEnv), false})
+		}
+	}
+	if wh := c.Notify.Webhook; wh != nil {
+		for header, val := range wh.Headers {
+			desc := fmt.Sprintf("notify.webhook.headers %q", header)
+			others = append(others, namedKey{desc: desc, val: val})
+			// Also the value after a scheme word, as in "Bearer <token>".
+			if _, rest, ok := strings.Cut(normalizeSecret(val), " "); ok {
+				others = append(others, namedKey{desc: desc, val: rest})
+			}
+		}
+	}
+
+	for i, sk := range scoped {
+		candidates := append(append([]namedKey{}, scoped[i+1:]...), others...)
+		for _, other := range candidates {
+			a, b := normalizeSecret(sk.val), normalizeSecret(other.val)
+			if b == "" {
+				continue
+			}
+			if a == b || (other.fold && strings.EqualFold(a, b)) {
+				return fmt.Errorf("server: %s has the same value as %s; each key must be unique", sk.desc, other.desc)
+			}
+		}
+	}
 	return nil
 }
