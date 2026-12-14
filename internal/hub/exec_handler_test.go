@@ -48,7 +48,7 @@ func TestConclaveExecHandler_ListConclaves(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
@@ -80,7 +80,7 @@ func TestConclaveExecHandler_UnknownConclave(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/unknown/exec", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("expected 404, got %d", rec.Code)
@@ -94,7 +94,7 @@ func TestConclaveExecHandler_PolicyDeny(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/obsidian/exec", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
@@ -114,7 +114,7 @@ func TestConclaveExecHandler_PolicyAllow_NotConnected(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/obsidian/exec", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	// Allowed by policy but conclave is not connected
 	if rec.Code != http.StatusServiceUnavailable {
@@ -137,7 +137,7 @@ func TestConclaveExecHandler_InvalidBody(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/obsidian/exec", strings.NewReader("not json"))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -151,7 +151,7 @@ func TestConclaveExecHandler_EmptyCommand(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/obsidian/exec", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -166,7 +166,7 @@ func TestConclaveExecHandler_PipelineDenyOneSegment(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/obsidian/exec", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
@@ -186,7 +186,7 @@ func TestConclaveExecHandler_AskWithoutManager(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/obsidian/exec", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	// Without approval manager, ask falls back to deny
 	if rec.Code != http.StatusForbidden {
@@ -229,7 +229,7 @@ func TestConclaveExecHandler_AgentNotAllowed(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "bob")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
@@ -274,7 +274,7 @@ func TestConclaveExecHandler_AgentAllowed(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "tessa")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	// Should NOT get 403 for agent scoping -- should proceed to policy (allow cat) then fail on not-connected
 	if rec.Code == http.StatusForbidden {
@@ -321,7 +321,7 @@ func TestConclaveExecHandler_AgentScopeListFiltered(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "tessa")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
@@ -363,7 +363,7 @@ func TestConclaveExecHandler_GrantOverridesPolicy(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	// Should NOT be 403 (denied by policy) -- grant should override
 	// Expect 503 (not connected) since the conclave is offline
@@ -398,7 +398,7 @@ func TestConclaveExecHandler_ExpiredGrantFallsThrough(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	// Expired grant should not override -- static policy should deny
 	if rec.Code != http.StatusForbidden {
@@ -412,7 +412,7 @@ func TestConclaveExecHandler_MethodNotAllowed(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/obsidian/exec", nil)
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("expected 405, got %d", rec.Code)
@@ -470,7 +470,7 @@ func TestConclaveRunHandler_AllowNotConnected(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	// Command is defined and allowed, but conclave is offline
 	if rec.Code != http.StatusServiceUnavailable {
@@ -492,7 +492,7 @@ func TestConclaveRunHandler_NoArgsCommand(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	// No args needed, allowed, but conclave is offline
 	if rec.Code != http.StatusServiceUnavailable {
@@ -508,7 +508,7 @@ func TestConclaveRunHandler_UnknownCommand(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -529,7 +529,7 @@ func TestConclaveRunHandler_WrongArgCount(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -544,7 +544,7 @@ func TestConclaveRunHandler_AskWithoutManager(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
@@ -559,7 +559,7 @@ func TestConclaveRunHandler_UnknownConclave(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("expected 404, got %d", rec.Code)
@@ -591,7 +591,7 @@ func TestConclaveRunHandler_AgentNotAllowed(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "bob")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
@@ -605,7 +605,7 @@ func TestConclaveRunHandler_InvalidBody(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -620,7 +620,7 @@ func TestConclaveRunHandler_MissingCommandField(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "agent-1")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -633,7 +633,7 @@ func TestConclaveListHandler_IncludesCommands(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)

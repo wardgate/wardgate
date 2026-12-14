@@ -37,7 +37,7 @@ func TestHandler_SendEmail(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -74,7 +74,7 @@ func TestHandler_SendEmailMissingRecipient(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -96,7 +96,7 @@ func TestHandler_SendEmailMultipleRecipients(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -135,7 +135,7 @@ func TestHandler_PolicyDeny(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
@@ -194,7 +194,7 @@ func TestHandler_RecipientAllowlist(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 
-			handler.ServeHTTP(rec, req)
+			handler.ServeHTTP(rec, asAgent(req))
 
 			if rec.Code != tt.expectCode {
 				t.Errorf("expected %d, got %d: %s", tt.expectCode, rec.Code, rec.Body.String())
@@ -227,7 +227,7 @@ func TestHandler_AskWorkflow(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "test-agent")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 after approval, got %d: %s", rec.Code, rec.Body.String())
@@ -261,7 +261,7 @@ func TestHandler_AskWorkflowDenied(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
@@ -293,7 +293,7 @@ func TestHandler_AskWorkflowNoManager(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("expected 503, got %d", rec.Code)
@@ -322,7 +322,7 @@ func TestHandler_AskNewRecipients(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 for known recipient, got %d: %s", rec.Code, rec.Body.String())
@@ -344,7 +344,7 @@ func TestHandler_AskNewRecipients(t *testing.T) {
 	mgr := &mockApprovalManager{approved: true}
 	handler.SetApprovalManager(mgr)
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 after approval, got %d: %s", rec.Code, rec.Body.String())
@@ -408,7 +408,7 @@ func TestHandler_ContentFiltering(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 
-			handler.ServeHTTP(rec, req)
+			handler.ServeHTTP(rec, asAgent(req))
 
 			if rec.Code != tt.expectCode {
 				t.Errorf("expected %d, got %d: %s", tt.expectCode, rec.Code, rec.Body.String())
@@ -435,7 +435,7 @@ func TestHandler_SMTPClientError(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadGateway {
 		t.Errorf("expected 502, got %d", rec.Code)
@@ -449,7 +449,7 @@ func TestHandler_InvalidJSON(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -462,7 +462,7 @@ func TestHandler_NotFound(t *testing.T) {
 	req := httptest.NewRequest("GET", "/unknown", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("expected 404, got %d", rec.Code)
@@ -493,7 +493,7 @@ func TestHandler_RateLimited(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "rate-test-agent")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("first request: expected 200, got %d", rec.Code)
@@ -505,7 +505,7 @@ func TestHandler_RateLimited(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "rate-test-agent")
 	rec = httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusTooManyRequests {
 		t.Errorf("second request: expected 429, got %d", rec.Code)
@@ -527,7 +527,7 @@ func TestHandler_HTMLEmail(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -557,7 +557,7 @@ func TestHandler_ReplyTo(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -638,7 +638,7 @@ func TestHandler_KnownDomainRecipients(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())

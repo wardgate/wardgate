@@ -113,3 +113,39 @@ func TestMiddleware_NoAgentID_WhenUnauthorized(t *testing.T) {
 		t.Error("next handler should not be called on auth failure")
 	}
 }
+
+func TestAgentAuth_IdentityInContext(t *testing.T) {
+	t.Setenv("TEST_CTX_AGENT_KEY", "ctx-test-key")
+	var gotCtx, gotHeader string
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCtx = AgentIDFromContext(r.Context())
+		gotHeader = r.Header.Get("X-Agent-ID")
+	})
+	m := NewAgentAuthMiddleware([]config.AgentConfig{{ID: "real-agent", KeyEnv: "TEST_CTX_AGENT_KEY"}}, nil, next)
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("Authorization", "Bearer ctx-test-key")
+	req.Header.Set("X-Agent-ID", "spoofed-agent")
+	m.ServeHTTP(httptest.NewRecorder(), req)
+
+	if gotCtx != "real-agent" || gotHeader != "real-agent" {
+		t.Errorf("context id %q, header %q; both must be the agent of the key", gotCtx, gotHeader)
+	}
+}
+
+func TestAgentIDFromContext_EmptyWithoutMiddleware(t *testing.T) {
+	if id := AgentIDFromContext(httptest.NewRequest("GET", "/", nil).Context()); id != "" {
+		t.Errorf("expected empty id, got %q", id)
+	}
+}
+
+func TestBodyAgentIDAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		claimed string
+		want    bool
+	}{{"", true}, {"agent-1", true}, {"agent-2", false}} {
+		if got := BodyAgentIDAllowed("agent-1", tc.claimed, "test"); got != tc.want {
+			t.Errorf("claimed %q: got %v, want %v", tc.claimed, got, tc.want)
+		}
+	}
+}

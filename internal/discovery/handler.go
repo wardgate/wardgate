@@ -51,7 +51,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleListEndpoints(w http.ResponseWriter, r *http.Request) {
-	agentID := r.Header.Get("X-Agent-ID")
+	agentID := auth.AgentIDFromContext(r.Context())
+	if agentID == "" {
+		http.Error(w, "not authenticated", http.StatusUnauthorized)
+		return
+	}
 
 	var filtered []EndpointInfo
 	for _, ep := range h.endpoints {

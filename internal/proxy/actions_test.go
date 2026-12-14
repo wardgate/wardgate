@@ -44,7 +44,7 @@ func TestProxy_AllowAction(t *testing.T) {
 	req := httptest.NewRequest("GET", "/tasks", nil)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 for allow, got %d", rec.Code)
@@ -70,7 +70,7 @@ func TestProxy_DenyAction(t *testing.T) {
 	req := httptest.NewRequest("DELETE", "/tasks/123", nil)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403 for deny, got %d", rec.Code)
@@ -102,7 +102,7 @@ func TestProxy_RateLimitedAction(t *testing.T) {
 		req := httptest.NewRequest("GET", "/tasks", nil)
 		req.Header.Set("X-Agent-ID", "test-agent")
 		rec := httptest.NewRecorder()
-		p.ServeHTTP(rec, req)
+		p.ServeHTTP(rec, asAgent(req))
 
 		if i < 2 {
 			// First 2 should work (or at least not be 429)
@@ -136,7 +136,7 @@ func TestProxy_AskAction_NoApprovalManager(t *testing.T) {
 	req := httptest.NewRequest("PUT", "/tasks/123", nil)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	// Should fail gracefully when no approval manager
 	if rec.Code != http.StatusServiceUnavailable {
@@ -175,7 +175,7 @@ func TestProxy_AskAction_Approved(t *testing.T) {
 		req := httptest.NewRequest("PUT", "/tasks/123", nil)
 		req.Header.Set("X-Agent-ID", "test-agent")
 		rec := httptest.NewRecorder()
-		p.ServeHTTP(rec, req)
+		p.ServeHTTP(rec, asAgent(req))
 		done <- rec.Code
 	}()
 
@@ -227,7 +227,7 @@ func TestProxy_AskAction_Denied(t *testing.T) {
 		req := httptest.NewRequest("DELETE", "/tasks/123", nil)
 		req.Header.Set("X-Agent-ID", "test-agent")
 		rec := httptest.NewRecorder()
-		p.ServeHTTP(rec, req)
+		p.ServeHTTP(rec, asAgent(req))
 		done <- rec.Code
 	}()
 
@@ -276,7 +276,7 @@ func TestProxy_AskAction_Timeout(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "test-agent")
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	// Should timeout and return 403
 	if rec.Code != http.StatusForbidden {

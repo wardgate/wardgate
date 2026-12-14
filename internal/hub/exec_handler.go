@@ -20,8 +20,8 @@ import (
 // ConclaveExecRequest is the JSON body for POST /conclaves/{name}/exec.
 type ConclaveExecRequest struct {
 	Cwd     string `json:"cwd,omitempty"`
-	Raw     string `json:"raw"` // Command string - parsed and validated server-side
-	AgentID string `json:"agent_id"`
+	Raw     string `json:"raw"`      // Command string - parsed and validated server-side
+	AgentID string `json:"agent_id"` // Optional; must equal the authenticated agent when set
 }
 
 // ConclaveExecResponse is the JSON response for conclave exec requests.
@@ -77,6 +77,17 @@ func (h *ExecHandler) SetApprovalManager(mgr *approval.Manager) {
 // ServeHTTP routes conclave requests.
 // Handles: GET / (list conclaves), POST /{name}/exec
 func (h *ExecHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The identity is the one the auth middleware established from the key.
+	// It is used for the agent scope, grants, rate limits and approvals.
+	agentID := auth.AgentIDFromContext(r.Context())
+	if agentID == "" {
+		writeJSON(w, http.StatusUnauthorized, ConclaveExecResponse{
+			Action:  "deny",
+			Message: "not authenticated",
+		})
+		return
+	}
+
 	path := strings.TrimPrefix(r.URL.Path, "/")
 
 	// GET / - list conclaves
@@ -114,11 +125,10 @@ func (h *ExecHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check agent scope
-	agentIDHeader := r.Header.Get("X-Agent-ID")
-	if !auth.AgentAllowed(cc.Agents, agentIDHeader) {
+	if !auth.AgentAllowed(cc.Agents, agentID) {
 		writeJSON(w, http.StatusForbidden, ConclaveExecResponse{
 			Action:  "deny",
-			Message: fmt.Sprintf("agent %q is not allowed to access conclave %q", agentIDHeader, conclaveName),
+			Message: fmt.Sprintf("agent %q is not allowed to access conclave %q", agentID, conclaveName),
 		})
 		return
 	}
@@ -129,6 +139,14 @@ func (h *ExecHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, ConclaveExecResponse{
 			Action:  "deny",
 			Message: "invalid request body",
+		})
+		return
+	}
+
+	if !auth.BodyAgentIDAllowed(agentID, req.AgentID, "conclave "+conclaveName+" exec") {
+		writeJSON(w, http.StatusForbidden, ConclaveExecResponse{
+			Action:  "deny",
+			Message: auth.BodyAgentMismatchMessage,
 		})
 		return
 	}
@@ -155,11 +173,6 @@ func (h *ExecHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	segments := parsed.Segments
-
-	agentID := req.AgentID
-	if agentID == "" {
-		agentID = r.Header.Get("X-Agent-ID")
-	}
 
 	// Use conclave's default cwd if not specified
 	if req.Cwd == "" {
@@ -390,8 +403,8 @@ func (h *ExecHandler) handleRun(w http.ResponseWriter, r *http.Request, conclave
 		return
 	}
 
-	// Check agent scope
-	agentID := r.Header.Get("X-Agent-ID")
+	// Check agent scope against the authenticated agent
+	agentID := auth.AgentIDFromContext(r.Context())
 	if !auth.AgentAllowed(cc.Agents, agentID) {
 		writeJSON(w, http.StatusForbidden, ConclaveExecResponse{
 			Action:  "deny",
@@ -406,6 +419,14 @@ func (h *ExecHandler) handleRun(w http.ResponseWriter, r *http.Request, conclave
 		writeJSON(w, http.StatusBadRequest, ConclaveExecResponse{
 			Action:  "deny",
 			Message: "invalid request body",
+		})
+		return
+	}
+
+	if !auth.BodyAgentIDAllowed(agentID, req.AgentID, "conclave "+conclaveName+" run") {
+		writeJSON(w, http.StatusForbidden, ConclaveExecResponse{
+			Action:  "deny",
+			Message: auth.BodyAgentMismatchMessage,
 		})
 		return
 	}
@@ -455,10 +476,6 @@ func (h *ExecHandler) handleRun(w http.ResponseWriter, r *http.Request, conclave
 			Message: err.Error(),
 		})
 		return
-	}
-
-	if req.AgentID != "" {
-		agentID = req.AgentID
 	}
 
 	// Use conclave's default cwd if not specified
@@ -626,7 +643,7 @@ type ConclaveListItem struct {
 
 // handleList returns the list of configured conclaves with status.
 func (h *ExecHandler) handleList(w http.ResponseWriter, r *http.Request) {
-	agentID := r.Header.Get("X-Agent-ID")
+	agentID := auth.AgentIDFromContext(r.Context())
 	items := make([]ConclaveListItem, 0, len(h.configs))
 	for name, cc := range h.configs {
 		if !auth.AgentAllowed(cc.Agents, agentID) {

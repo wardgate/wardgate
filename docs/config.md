@@ -358,6 +358,11 @@ agents:
 
 Agents authenticate using the `Authorization: Bearer <key>` header.
 
+The agent identity always comes from the key (or the JWT `sub` claim) that authenticated the request. It is what policy rules, grants, rate limits, approvals, notifications and logs use. A request cannot name another agent:
+
+- The `X-Agent-ID` request header is overwritten by Wardgate.
+- The optional `agent_id` field in the body of exec and conclave requests (`/exec/evaluate`, `/exec/report`, `/conclaves/{name}/exec`, `/conclaves/{name}/run`) is accepted only when it is empty or equal to the authenticated agent. A different value is refused with `403` and logged with both ids.
+
 #### Managing Agents via CLI
 
 Instead of manually generating keys and editing files, use the CLI:

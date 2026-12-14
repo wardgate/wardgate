@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/wardgate/wardgate/internal/approval"
+	"github.com/wardgate/wardgate/internal/auth"
 	"github.com/wardgate/wardgate/internal/policy"
 )
 
@@ -15,7 +16,7 @@ type EvaluateRequest struct {
 	Command string `json:"command"`       // Resolved absolute path of the executable
 	Args    string `json:"args"`          // Joined argument string
 	Cwd     string `json:"cwd"`           // Absolute working directory
-	AgentID string `json:"agent_id"`      // Agent identifier
+	AgentID string `json:"agent_id"`      // Optional; must equal the authenticated agent when set
 	Raw     string `json:"raw,omitempty"` // Original command string (for display)
 }
 
@@ -70,6 +71,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleEvaluate(w http.ResponseWriter, r *http.Request) {
+	// The identity is the one the auth middleware established from the key.
+	agentID := auth.AgentIDFromContext(r.Context())
+	if agentID == "" {
+		writeJSON(w, http.StatusUnauthorized, EvaluateResponse{
+			Action:  "deny",
+			Message: "not authenticated",
+		})
+		return
+	}
+
 	var req EvaluateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, EvaluateResponse{
@@ -87,9 +98,12 @@ func (h *Handler) handleEvaluate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	agentID := req.AgentID
-	if agentID == "" {
-		agentID = r.Header.Get("X-Agent-ID")
+	if !auth.BodyAgentIDAllowed(agentID, req.AgentID, "exec endpoint "+h.endpoint) {
+		writeJSON(w, http.StatusForbidden, EvaluateResponse{
+			Action:  "deny",
+			Message: auth.BodyAgentMismatchMessage,
+		})
+		return
 	}
 
 	decision := h.engine.EvaluateExec(req.Command, req.Args, req.Cwd, agentID)
@@ -121,18 +135,22 @@ func (h *Handler) handleEvaluate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Build summary for the approval UI
-		summary := fmt.Sprintf("Agent %s wants to execute: %s", agentID, req.Command)
+		// Show the approver what the policy evaluated: the command and its
+		// arguments. req.Raw is free text from the agent and may say anything,
+		// so it is only shown under a label that says so.
+		displayCmd := req.Command
 		if req.Args != "" {
-			summary = fmt.Sprintf("Agent %s wants to execute: %s %s", agentID, req.Command, req.Args)
+			displayCmd = req.Command + " " + req.Args
 		}
+		summary := fmt.Sprintf("Agent %s wants to execute: %s", agentID, displayCmd)
 
-		displayCmd := req.Raw
-		if displayCmd == "" {
-			displayCmd = req.Command
-			if req.Args != "" {
-				displayCmd = req.Command + " " + req.Args
-			}
+		headers := map[string]string{
+			"Command": req.Command,
+			"Args":    req.Args,
+			"Cwd":     req.Cwd,
+		}
+		if req.Raw != "" {
+			headers["Text supplied by agent"] = req.Raw
 		}
 
 		approved, err := h.approvalMgr.RequestApprovalWithContent(r.Context(), approval.ApprovalRequest{
@@ -143,11 +161,7 @@ func (h *Handler) handleEvaluate(w http.ResponseWriter, r *http.Request) {
 			ContentType: "exec",
 			Summary:     summary,
 			Body:        displayCmd,
-			Headers: map[string]string{
-				"Command": req.Command,
-				"Args":    req.Args,
-				"Cwd":     req.Cwd,
-			},
+			Headers:     headers,
 		})
 
 		if err != nil {
@@ -178,9 +192,21 @@ func (h *Handler) handleEvaluate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleReport(w http.ResponseWriter, r *http.Request) {
+	agentID := auth.AgentIDFromContext(r.Context())
+	if agentID == "" {
+		http.Error(w, "not authenticated", http.StatusUnauthorized)
+		return
+	}
+
 	var req ReportRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	// The field is not used, but a report must not carry another agent's name.
+	if !auth.BodyAgentIDAllowed(agentID, req.AgentID, "exec report on "+h.endpoint) {
+		http.Error(w, auth.BodyAgentMismatchMessage, http.StatusForbidden)
 		return
 	}
 

@@ -49,7 +49,7 @@ func TestProxy_InjectsBearerToken(t *testing.T) {
 	req := httptest.NewRequest("GET", "/tasks", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if receivedAuth != "Bearer secret-token" {
 		t.Errorf("expected 'Bearer secret-token', got '%s'", receivedAuth)
@@ -75,7 +75,7 @@ func TestProxy_InjectsBasicAuth(t *testing.T) {
 	req := httptest.NewRequest("GET", "/data", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	// base64("admin:secret123") = "YWRtaW46c2VjcmV0MTIz"
 	expected := "Basic YWRtaW46c2VjcmV0MTIz"
@@ -103,7 +103,7 @@ func TestProxy_InjectsHeaderAuth(t *testing.T) {
 	req := httptest.NewRequest("GET", "/data", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if receivedAuth != "AccessKey my-access-key" {
 		t.Errorf("expected 'AccessKey my-access-key', got '%s'", receivedAuth)
@@ -129,7 +129,7 @@ func TestProxy_InjectsHeaderAuthNoPrefix(t *testing.T) {
 	req := httptest.NewRequest("GET", "/data", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if receivedKey != "raw-key-value" {
 		t.Errorf("expected 'raw-key-value', got '%s'", receivedKey)
@@ -157,7 +157,7 @@ func TestProxy_PreservesOriginalHeaders(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if receivedHeaders.Get("X-Custom-Header") != "custom-value" {
 		t.Error("custom header not preserved")
@@ -186,7 +186,7 @@ func TestProxy_ForwardsResponseStatusAndBody(t *testing.T) {
 	req := httptest.NewRequest("POST", "/tasks", strings.NewReader(`{"content": "test"}`))
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusCreated {
 		t.Errorf("expected status 201, got %d", rec.Code)
@@ -220,7 +220,7 @@ func TestProxy_HandlesUpstreamTimeout(t *testing.T) {
 	req := httptest.NewRequest("GET", "/slow", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusGatewayTimeout {
 		t.Errorf("expected status 504, got %d", rec.Code)
@@ -241,7 +241,7 @@ func TestProxy_HandlesUpstreamConnectionError(t *testing.T) {
 	req := httptest.NewRequest("GET", "/tasks", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadGateway {
 		t.Errorf("expected status 502, got %d", rec.Code)
@@ -268,7 +268,7 @@ func TestProxy_StripsAgentAuthHeader(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer agent-token") // agent's auth
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	// Should have upstream token, not agent token
 	if receivedAuth != "Bearer upstream-token" {
@@ -295,7 +295,7 @@ func TestProxy_PolicyDenyReturns403(t *testing.T) {
 	req := httptest.NewRequest("DELETE", "/tasks/123", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected status 403, got %d", rec.Code)
@@ -333,7 +333,7 @@ func TestProxy_FilterBlocksSensitiveData(t *testing.T) {
 	req := httptest.NewRequest("GET", "/verify", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected status 403 when filter blocks, got %d", rec.Code)
@@ -371,7 +371,7 @@ func TestProxy_FilterRedactsSensitiveData(t *testing.T) {
 	req := httptest.NewRequest("GET", "/verify", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected status 200 when filter redacts, got %d", rec.Code)
@@ -418,7 +418,7 @@ func TestProxy_FilterDisabledPassesThrough(t *testing.T) {
 	req := httptest.NewRequest("GET", "/verify", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected status 200, got %d", rec.Code)
@@ -461,7 +461,7 @@ func TestProxy_FilterSkipsNonTextContent(t *testing.T) {
 	req := httptest.NewRequest("GET", "/image", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	// Should pass through for non-text content
 	if rec.Code != http.StatusOK {
@@ -504,7 +504,7 @@ func TestProxy_GrantOverridesPolicy(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "tessa")
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	// Should be allowed by grant, not denied by policy
 	if rec.Code == http.StatusForbidden {
@@ -558,7 +558,7 @@ func TestProxy_SealedHeaderForwarded(t *testing.T) {
 	req.Header.Set("X-Wardgate-Sealed-Authorization", sealedValue)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -597,7 +597,7 @@ func TestProxy_SealedMultipleHeaders(t *testing.T) {
 	req.Header.Set("X-Wardgate-Sealed-X-Api-Key", sealedKey)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -627,7 +627,7 @@ func TestProxy_SealedMissingHeaders(t *testing.T) {
 	// No X-Wardgate-Sealed-* headers
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 for missing sealed headers, got %d", rec.Code)
@@ -661,7 +661,7 @@ func TestProxy_SealedStripsAgentAuth(t *testing.T) {
 	req.Header.Set("X-Wardgate-Sealed-Authorization", sealedValue)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	// Should get the decrypted upstream token, not the agent JWT
 	if receivedAuth != "Bearer upstream-token" {
@@ -695,7 +695,7 @@ func TestProxy_SealedStripsPrefix(t *testing.T) {
 	req.Header.Set("X-Wardgate-Sealed-X-Api-Key", sealedValue)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -738,7 +738,7 @@ func TestProxy_SealedInvalidEncryptedValue(t *testing.T) {
 	req.Header.Set("X-Wardgate-Sealed-X-Api-Key", "not-valid-base64!!!")
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -780,7 +780,7 @@ func TestProxy_SealedPolicyDeny(t *testing.T) {
 	req.Header.Set("X-Wardgate-Sealed-Authorization", sealedValue)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403 for policy deny on sealed endpoint, got %d", rec.Code)
@@ -814,7 +814,7 @@ func TestProxy_SealedResponseBodyForwarded(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusCreated {
 		t.Errorf("expected 201, got %d", rec.Code)
@@ -858,7 +858,7 @@ func TestProxy_SealedPassesThroughRegularHeaders(t *testing.T) {
 	req.Header.Set("X-Request-Id", "req-123")
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -909,7 +909,7 @@ func TestProxy_SealedHeaderWhitelistAllowed(t *testing.T) {
 	req.Header.Set("X-Wardgate-Sealed-Authorization", sealedValue)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -948,7 +948,7 @@ func TestProxy_SealedHeaderWhitelistRejected(t *testing.T) {
 	req.Header.Set("X-Wardgate-Sealed-Authorization", sealedAuth)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -992,7 +992,7 @@ func TestProxy_SealedHeaderDefaultWhitelist(t *testing.T) {
 	req.Header.Set("X-Wardgate-Sealed-X-Api-Key", sealedKey)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -1034,7 +1034,7 @@ func TestProxy_SealedMultipleValuesForSameHeader(t *testing.T) {
 	req.Header.Add("X-Wardgate-Sealed-X-Auth-Token", sealedVal2)
 	rec := httptest.NewRecorder()
 
-	p.ServeHTTP(rec, req)
+	p.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -1077,7 +1077,7 @@ func TestProxy_DynamicUpstreamAllowed(t *testing.T) {
 	req.Header.Set("X-Wardgate-Upstream", upstream.URL)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
@@ -1100,7 +1100,7 @@ func TestProxy_DynamicUpstreamDenied(t *testing.T) {
 	req.Header.Set("X-Wardgate-Upstream", "https://evil.example.com")
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 for denied upstream, got %d", rec.Code)
@@ -1128,7 +1128,7 @@ func TestProxy_DynamicUpstreamFallsBackToStatic(t *testing.T) {
 	req := httptest.NewRequest("GET", "/tasks", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 for static fallback, got %d", rec.Code)
@@ -1158,7 +1158,7 @@ func TestProxy_DynamicUpstreamHeaderStripped(t *testing.T) {
 	req.Header.Set("X-Wardgate-Upstream", upstream.URL)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -1189,7 +1189,7 @@ func TestProxy_DynamicUpstreamPolicyStillApplies(t *testing.T) {
 	req.Header.Set("X-Wardgate-Upstream", upstream.URL)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403 for policy deny with dynamic upstream, got %d", rec.Code)
@@ -1209,7 +1209,7 @@ func TestProxy_DynamicUpstreamNoHeaderNoStatic(t *testing.T) {
 	req := httptest.NewRequest("GET", "/tasks", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 when no upstream available, got %d", rec.Code)
@@ -1235,7 +1235,7 @@ func TestProxy_DynamicUpstreamNotConfigured(t *testing.T) {
 	req.Header.Set("X-Wardgate-Upstream", "https://evil.example.com")
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 when no allowed_upstreams configured, got %d", rec.Code)
@@ -1262,7 +1262,7 @@ func TestProxy_SSEPassthroughNoFilter(t *testing.T) {
 	req := httptest.NewRequest("GET", "/stream", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 for SSE stream, got %d", rec.Code)
@@ -1306,7 +1306,7 @@ func TestProxy_SSEFilterRedact(t *testing.T) {
 	req := httptest.NewRequest("GET", "/stream", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 for SSE redact, got %d", rec.Code)
@@ -1352,7 +1352,7 @@ func TestProxy_SSEFilterBlock(t *testing.T) {
 	req := httptest.NewRequest("GET", "/stream", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	body, _ := io.ReadAll(rec.Body)
 	bodyStr := string(body)
@@ -1397,7 +1397,7 @@ func TestProxy_SSEPassthroughMode(t *testing.T) {
 	req := httptest.NewRequest("GET", "/stream", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 for SSE passthrough mode, got %d", rec.Code)
@@ -1438,7 +1438,7 @@ func TestProxy_NonSSEFilterUnchanged(t *testing.T) {
 	req := httptest.NewRequest("GET", "/verify", nil)
 	rec := httptest.NewRecorder()
 
-	proxy.ServeHTTP(rec, req)
+	proxy.ServeHTTP(rec, asAgent(req))
 
 	// Non-SSE should still be blocked by filter
 	if rec.Code != http.StatusForbidden {

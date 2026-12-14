@@ -66,21 +66,28 @@ func (m *AgentAuthMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 
 	// Try static key lookup first (fast path)
 	if agentID, ok := m.validKeys[token]; ok {
-		r.Header.Set("X-Agent-ID", agentID)
-		m.next.ServeHTTP(w, r)
+		m.serveAs(w, r, agentID)
 		return
 	}
 
 	// Try JWT validation if configured
 	if m.jwtSecret != nil {
 		if agentID, err := m.validateJWT(token); err == nil {
-			r.Header.Set("X-Agent-ID", agentID)
-			m.next.ServeHTTP(w, r)
+			m.serveAs(w, r, agentID)
 			return
 		}
 	}
 
 	http.Error(w, "invalid agent key", http.StatusUnauthorized)
+}
+
+// serveAs passes the request on as the authenticated agent. The identity is
+// carried in the request context, which is what handlers read. The X-Agent-ID
+// header is overwritten with the same value for the audit log.
+func (m *AgentAuthMiddleware) serveAs(w http.ResponseWriter, r *http.Request, agentID string) {
+	r = r.WithContext(WithAgentID(r.Context(), agentID))
+	r.Header.Set("X-Agent-ID", agentID)
+	m.next.ServeHTTP(w, r)
 }
 
 // validateJWT parses and validates a JWT token, returning the agent ID from the "sub" claim.

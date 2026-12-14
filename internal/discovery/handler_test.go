@@ -49,7 +49,7 @@ func TestHandler_ListEndpoints(t *testing.T) {
 			req := httptest.NewRequest("GET", "/endpoints", nil)
 			rec := httptest.NewRecorder()
 
-			h.ServeHTTP(rec, req)
+			h.ServeHTTP(rec, asAgent(req))
 
 			if rec.Code != http.StatusOK {
 				t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -93,7 +93,7 @@ func TestHandler_FiltersByAgent(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "bob")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -129,7 +129,7 @@ func TestHandler_NotFound(t *testing.T) {
 	req := httptest.NewRequest("GET", "/other", nil)
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
@@ -142,7 +142,7 @@ func TestHandler_MethodNotAllowed(t *testing.T) {
 	req := httptest.NewRequest("POST", "/endpoints", nil)
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)

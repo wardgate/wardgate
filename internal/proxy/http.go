@@ -121,10 +121,11 @@ func (p *Proxy) SetFilter(f *filter.Filter) {
 
 // ServeHTTP handles incoming requests.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Get rate limit key from context or header
-	agentID := r.Header.Get("X-Agent-ID")
+	// The identity is the one the auth middleware established from the key.
+	agentID := auth.AgentIDFromContext(r.Context())
 	if agentID == "" {
-		agentID = r.RemoteAddr
+		http.Error(w, "not authenticated", http.StatusUnauthorized)
+		return
 	}
 
 	// Check grants before static policy

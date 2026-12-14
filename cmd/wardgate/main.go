@@ -431,7 +431,7 @@ func main() {
 
 func agentScopeMiddleware(agents []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		agentID := r.Header.Get("X-Agent-ID")
+		agentID := auth.AgentIDFromContext(r.Context())
 		if !auth.AgentAllowed(agents, agentID) {
 			http.Error(w, "agent not allowed for this endpoint", http.StatusForbidden)
 			return
@@ -456,7 +456,7 @@ func auditMiddleware(logger *audit.Logger, endpoint string, next http.Handler) h
 			Path:           r.URL.Path,
 			Upstream:       upstream,
 			SourceIP:       r.RemoteAddr,
-			AgentID:        r.Header.Get("X-Agent-ID"),
+			AgentID:        auth.AgentIDFromContext(r.Context()),
 			Decision:       decisionFromStatus(rw.status),
 			UpstreamStatus: rw.status,
 			ResponseBytes:  rw.bytes,

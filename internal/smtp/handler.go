@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/wardgate/wardgate/internal/approval"
+	"github.com/wardgate/wardgate/internal/auth"
 	"github.com/wardgate/wardgate/internal/filter"
 	"github.com/wardgate/wardgate/internal/policy"
 )
@@ -52,10 +53,11 @@ func (h *Handler) SetFilter(f *filter.Filter) {
 
 // ServeHTTP handles incoming REST requests and routes them to SMTP operations.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Get agent ID from header
-	agentID := r.Header.Get("X-Agent-ID")
+	// The identity is the one the auth middleware established from the key.
+	agentID := auth.AgentIDFromContext(r.Context())
 	if agentID == "" {
-		agentID = r.RemoteAddr
+		http.Error(w, "not authenticated", http.StatusUnauthorized)
+		return
 	}
 
 	// Route based on path

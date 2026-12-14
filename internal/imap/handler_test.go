@@ -37,7 +37,7 @@ func TestHandler_ListFolders(t *testing.T) {
 	req := httptest.NewRequest("GET", "/folders", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -65,7 +65,7 @@ func TestHandler_FetchMessages(t *testing.T) {
 	req := httptest.NewRequest("GET", "/folders/inbox?limit=10", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -92,7 +92,7 @@ func TestHandler_FetchMessagesWithSince(t *testing.T) {
 	req := httptest.NewRequest("GET", "/folders/inbox?since=2026-01-01", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
@@ -110,7 +110,7 @@ func TestHandler_GetMessage(t *testing.T) {
 	req := httptest.NewRequest("GET", "/folders/inbox/messages/123", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
@@ -132,7 +132,7 @@ func TestHandler_MarkRead(t *testing.T) {
 	req := httptest.NewRequest("POST", "/folders/inbox/messages/123/mark-read", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -149,7 +149,7 @@ func TestHandler_MoveMessage(t *testing.T) {
 	req := httptest.NewRequest("POST", "/folders/inbox/messages/123/move?to=Archive", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -170,7 +170,7 @@ func TestHandler_MoveMessageMissingTo(t *testing.T) {
 	req := httptest.NewRequest("POST", "/folders/inbox/messages/123/move", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -193,7 +193,7 @@ func TestHandler_PolicyDeny(t *testing.T) {
 	req := httptest.NewRequest("POST", "/message/123/mark-read", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
@@ -217,7 +217,7 @@ func TestHandler_FolderFiltering(t *testing.T) {
 	// Inbox allowed
 	req := httptest.NewRequest("GET", "/folders/inbox?limit=10", nil)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 	if rec.Code != http.StatusOK {
 		t.Errorf("inbox should be allowed, got %d", rec.Code)
 	}
@@ -225,7 +225,7 @@ func TestHandler_FolderFiltering(t *testing.T) {
 	// Other folders denied
 	req = httptest.NewRequest("GET", "/folders/drafts?limit=10", nil)
 	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("drafts should be denied, got %d", rec.Code)
 	}
@@ -237,7 +237,7 @@ func TestHandler_InvalidUID(t *testing.T) {
 	req := httptest.NewRequest("GET", "/folders/inbox/messages/invalid", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -258,7 +258,7 @@ func TestHandler_ConnectionError(t *testing.T) {
 	req := httptest.NewRequest("GET", "/folders", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadGateway {
 		t.Errorf("expected 502, got %d", rec.Code)
@@ -277,7 +277,7 @@ func TestHandler_FolderWithSlash(t *testing.T) {
 	req := httptest.NewRequest("GET", "/folders/Folder%2FOrders", nil)
 	rec := httptest.NewRecorder()
 
-	handler.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())

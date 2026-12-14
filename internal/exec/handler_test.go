@@ -28,7 +28,7 @@ func TestExecHandler_Evaluate_Allow(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/evaluate", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
@@ -47,7 +47,7 @@ func TestExecHandler_Evaluate_Deny(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/evaluate", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected 403, got %d", rec.Code)
@@ -66,7 +66,7 @@ func TestExecHandler_Evaluate_AskWithoutManager(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/evaluate", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	// Without approval manager, ask should fall back to deny
 	if rec.Code != http.StatusForbidden {
@@ -86,7 +86,7 @@ func TestExecHandler_Evaluate_EmptyCommand(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/evaluate", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -98,7 +98,7 @@ func TestExecHandler_Evaluate_InvalidBody(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/evaluate", strings.NewReader("not json"))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
@@ -111,7 +111,7 @@ func TestExecHandler_Report_OK(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/report", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
@@ -123,7 +123,7 @@ func TestExecHandler_NotFound(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/unknown", nil)
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("expected 404, got %d", rec.Code)
@@ -137,7 +137,7 @@ func TestExecHandler_Evaluate_AgentIDFromHeader(t *testing.T) {
 	req.Header.Set("X-Agent-ID", "header-agent")
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, asAgent(req))
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
