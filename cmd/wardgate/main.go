@@ -351,12 +351,16 @@ func main() {
 		adminHandler.SetReadKey(readKey)
 		adminHandler.SetDecideKey(decideKey)
 		adminHandler.SetGuard(authGuard)
+		adminHandler.SetBaseURL(cfg.Server.BaseURL)
 		adminHandler.SetLogStore(logStore)
 		adminHandler.SetGrantStore(grantStore)
 		uiHandler := approval.NewUIHandler(adminHandler)
 		rootMux.Handle("/ui/", uiHandler)
 		if adminKey != "" {
 			log.Printf("Admin UI enabled at /ui/")
+			if uiWithoutHTTPS(cfg) {
+				log.Printf("Warning: admin UI is served without HTTPS; the session cookie cannot be marked Secure")
+			}
 		}
 		if readKey != "" {
 			log.Printf("Approvals read key enabled for /ui/api/approvals")

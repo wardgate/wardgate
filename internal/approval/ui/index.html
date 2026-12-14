@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wardgate - Dashboard</title>
+  <link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+  <div class="container" id="app">
+    <!-- Login view -->
+    <div id="login-view" class="login-container">
+      <h2>Wardgate Admin</h2>
+      <form id="login-form">
+        <div class="form-group">
+          <label for="admin-key">Admin Key</label>
+          <input type="password" id="admin-key" placeholder="Enter admin key" autocomplete="current-password">
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Login</button>
+      </form>
+      <p id="login-error" class="login-error"></p>
+    </div>
+
+    <!-- Dashboard view (hidden initially) -->
+    <div id="dashboard-view" class="hidden">
+      <header>
+        <div class="logo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+          <h1>Wardgate Approvals</h1>
+        </div>
+        <div class="header-actions">
+          <div class="refresh-indicator">
+            <span class="dot"></span>
+            <span>Auto-refresh</span>
+          </div>
+          <button class="logout-btn" id="logout-btn">Logout</button>
+        </div>
+      </header>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="pending">Pending</button>
+        <button class="tab" data-tab="history">History</button>
+        <button class="tab" data-tab="logs">Logs</button>
+      </div>
+
+      <div id="pending-tab">
+        <div id="pending-list"></div>
+      </div>
+
+      <div id="history-tab" class="hidden">
+        <div id="history-list"></div>
+      </div>
+
+      <div id="logs-tab" class="hidden">
+        <div class="logs-filters">
+          <div class="form-group">
+            <label>Endpoint</label>
+            <select id="filter-endpoint">
+              <option value="">All</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Agent</label>
+            <select id="filter-agent">
+              <option value="">All</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Decision</label>
+            <select id="filter-decision">
+              <option value="">All</option>
+              <option value="allow">Allow</option>
+              <option value="deny">Deny</option>
+              <option value="rate_limited">Rate Limited</option>
+              <option value="error">Error</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Method</label>
+            <select id="filter-method">
+              <option value="">All</option>
+              <option value="GET">GET</option>
+              <option value="POST">POST</option>
+              <option value="PUT">PUT</option>
+              <option value="DELETE">DELETE</option>
+              <option value="PATCH">PATCH</option>
+            </select>
+          </div>
+          <button class="btn btn-primary btn-sm" id="logs-refresh">Refresh</button>
+        </div>
+        <div class="card">
+          <div class="card-body card-body-flush">
+            <table class="logs-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Endpoint</th>
+                  <th>Method</th>
+                  <th>Path</th>
+                  <th>Agent</th>
+                  <th>Decision</th>
+                  <th>Duration</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="logs-list"></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="logs-empty" class="empty-state hidden">
+          <p>No logs found</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/ui/app.js"></script>
+</body>
+</html>

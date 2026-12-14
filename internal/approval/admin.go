@@ -173,6 +173,8 @@ type AdminHandler struct {
 	logStore   *audit.Store
 	grantStore *grants.Store
 	guard      *authguard.Guard // limits wrong keys per source (nil = no limit)
+	sessions   *sessionStore    // web UI sessions (cookie authentication)
+	baseURL    string           // server.base_url, see SetBaseURL
 }
 
 // SetGuard sets the guard that limits attempts with wrong keys.
@@ -191,6 +193,7 @@ func NewAdminHandler(manager *Manager, adminKey string) *AdminHandler {
 	return &AdminHandler{
 		manager:  manager,
 		adminKey: adminKey,
+		sessions: newSessionStore(),
 	}
 }
 
@@ -221,7 +224,25 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Login, logout and session status of the web UI.
+	if r.URL.Path == sessionPath {
+		h.handleSession(w, r, source)
+		return
+	}
+
+	// A bearer key works exactly as before and takes precedence. Without an
+	// Authorization header, a session cookie of the web UI gives the admin
+	// scope.
 	scope := h.keyScope(r)
+	if scope == ScopeNone && r.Header.Get("Authorization") == "" && h.adminKey != "" && h.hasSession(r) {
+		// Cookies are sent by the browser on its own, so a request that
+		// changes something must also show that it comes from the UI.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !h.sameOrigin(r) {
+			http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
+			return
+		}
+		scope = ScopeAdmin
+	}
 	if scope == ScopeNone {
 		h.guard.Fail(authguard.SurfaceAdmin, source)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)

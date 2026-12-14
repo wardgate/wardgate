@@ -317,7 +317,20 @@ When `admin_key_env` is set and the corresponding environment variable contains 
 - **Web UI** at `/ui/` - Dashboard for viewing and managing pending approvals
 - **CLI commands** - `wardgate approvals list|approve|deny|view|history|monitor`
 
-The admin key authenticates both the Web UI (via localStorage + Authorization header) and CLI commands.
+The admin key authenticates both the Web UI and the CLI commands. The CLI and other API clients send it as `Authorization: Bearer <key>` with every request. The Web UI does not keep the key:
+
+- **Login.** The login form sends the key once to `POST /ui/api/session`. Wardgate answers with a session cookie and the browser forgets the key. Only the admin key can log in. The read and decide keys get `403` there and keep using the API with a bearer header. A wrong key gets `401` and counts for the [limit on wrong keys](#limit-on-wrong-keys).
+- **Session cookie.** The cookie `wardgate_session` holds a random session id. It is `HttpOnly` (scripts in the page cannot read it), `SameSite=Strict`, limited to the path `/ui/` and marked `Secure` (see below). A session ends 12 hours after login, or after 1 hour without use, or at logout (`DELETE /ui/api/session`). Sessions live in memory, so a restart of Wardgate logs everyone out. At most 100 sessions are kept.
+- **Nothing in browser storage.** The key is not written to `localStorage` or `sessionStorage`. A key that an earlier version stored there is removed when the page loads.
+- **Requests that change something** (approve, deny, grants) and are authenticated by the cookie must come from the UI itself: their `Origin` header must be the address of Wardgate (the `Host` of the request or `server.base_url`), or, when the browser sends no `Origin`, they must carry the header `X-Wardgate-UI: 1`. A request with a bearer key needs neither, and a bearer key takes precedence over a cookie.
+- **Security headers.** Every response under `/ui/` carries a strict `Content-Security-Policy` (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` and `Cross-Origin-Opener-Policy: same-origin`. The dashboard has no inline script or style; its script and stylesheet are served from `/ui/app.js` and `/ui/app.css`.
+
+**HTTPS.** Serve the Web UI over HTTPS, and set `server.base_url` to the public `https://` address. Wardgate itself listens on plain HTTP, so behind a TLS-terminating reverse proxy `base_url` is how it knows that the UI is reached over HTTPS. It does not trust `X-Forwarded-Proto`.
+
+- With an `https://` `base_url`, the session cookie is marked `Secure` and responses under `/ui/` carry `Strict-Transport-Security: max-age=31536000`.
+- On `localhost` and other loopback addresses the cookie is marked `Secure` as well; browsers accept that without HTTPS.
+- Otherwise (plain HTTP on a network address) a browser would not store a `Secure` cookie, so the cookie is set without it and Wardgate logs at startup: `Warning: admin UI is served without HTTPS; the session cookie cannot be marked Secure`. The session id can then be read on the network. Do not run it this way outside a test setup.
+- `base_url` must also be the address the browser really uses. If the reverse proxy changes the `Host` header, the `Origin` check above relies on it.
 
 #### Scoped Approval Keys
 

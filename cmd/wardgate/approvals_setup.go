@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -113,4 +114,29 @@ func canAsk(cfg *config.Config) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// uiWithoutHTTPS reports whether the admin UI may be reached over plain HTTP
+// from another machine. Then the browser does not accept a Secure cookie, so
+// the session cookie is set without that attribute. It is false when
+// server.base_url is https (Wardgate is behind a TLS-terminating proxy), and
+// when Wardgate only listens on a loopback address and no other public
+// address is configured (browsers treat loopback as secure).
+func uiWithoutHTTPS(cfg *config.Config) bool {
+	base := strings.ToLower(cfg.Server.BaseURL)
+	if strings.HasPrefix(base, "https://") {
+		return false
+	}
+	if base != "" {
+		return true
+	}
+	host, _, err := net.SplitHostPort(cfg.Server.Listen)
+	if err != nil || host == "" {
+		return true
+	}
+	if strings.EqualFold(host, "localhost") {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
 }

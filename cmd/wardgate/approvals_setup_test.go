@@ -107,3 +107,27 @@ func TestCanAsk(t *testing.T) {
 		t.Errorf("canAsk with filter defaults = %v", got)
 	}
 }
+
+func TestUIWithoutHTTPS(t *testing.T) {
+	tests := []struct {
+		baseURL, listen string
+		want            bool
+	}{
+		{"https://wardgate.example.com", ":8080", false},
+		{"HTTPS://wardgate.example.com", ":8080", false},
+		{"", "127.0.0.1:8080", false},
+		{"", "localhost:8080", false},
+		{"", "[::1]:8080", false},
+		{"", ":8080", true},
+		{"", "0.0.0.0:8080", true},
+		{"http://wardgate.lan:8080", ":8080", true},
+		{"http://wardgate.lan:8080", "127.0.0.1:8080", true},
+		{"http://localhost:8080", ":8080", true},
+	}
+	for _, tt := range tests {
+		cfg := &config.Config{Server: config.ServerConfig{BaseURL: tt.baseURL, Listen: tt.listen}}
+		if got := uiWithoutHTTPS(cfg); got != tt.want {
+			t.Errorf("base_url %q, listen %q: got %v, want %v", tt.baseURL, tt.listen, got, tt.want)
+		}
+	}
+}
